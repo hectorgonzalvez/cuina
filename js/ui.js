@@ -39,9 +39,9 @@ export function toast(text, action, onAction) {
   hideToast = setTimeout(() => { box.hidden = true; }, action ? 10000 : 5000);
 }
 
-export function showDialog(html) {
+export function showDialog(html, buttons = '') {
   const d = $('#dialog');
-  d.innerHTML = `${html}<button class="btn" data-act="close">${LANG.close}</button>`;
+  d.innerHTML = `${html}<div class="row foot"><button class="btn" data-act="close">${LANG.close}</button>${buttons}</div>`;
   loadPhotos(d);
-  d.showModal();
+  if (!d.open) d.showModal();
 }

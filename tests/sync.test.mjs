@@ -37,7 +37,9 @@ function fakeGitHub() {
 }
 function fakeDevice(...list) {
   const recipes = new Map(list.map(r => [r.id, r])), photos = new Map();
+  let shopping = [];
   return {
+    shopping: () => shopping, saveShopping: l => { shopping = l; },
     photos, recipes: () => recipes,
     saveRecipes: async l => l.forEach(r => recipes.set(r.id, r)),
     photoKeys: async () => [...photos.keys()],
@@ -60,6 +62,22 @@ test('recipes and photos reach the other device intact', async () => {
   assert.equal(await phone.photos.get('p1').text(), '\xffbytes');
   assert.equal(phone.photos.get('p1').type, 'image/webp');
   assert.ok(pc.recipes().has('c'));
+});
+test('the shopping list travels, with ticks and deletions', async () => {
+  const g = fakeGitHub(), pc = fakeDevice(recipe('a', 5)), phone = fakeDevice(), now = Date.now();
+  const item = (id, updatedAt, more) => ({ id, text: id, recipeId: '', recipe: '', done: false, updatedAt, ...more });
+  pc.saveShopping([item('pa', now), item('ous', now)]);
+  await sync(pc, 'k'); await sync(phone, 'k');
+  phone.saveShopping([item('pa', now + 1, { done: true }), { id: 'ous', deleted: true, updatedAt: now + 1 }]);
+  pc.saveShopping([...pc.shopping(), item('llet', now)]);
+  await sync(phone, 'k');
+  const seen = await sync(pc, 'k');
+  await sync(phone, 'k');
+  assert.deepEqual(pc.shopping().map(x => [x.id, !!x.done, !!x.deleted]), [['pa', true, false], ['ous', false, true], ['llet', false, false]]);
+  assert.deepEqual(phone.shopping(), pc.shopping());
+  g.requests = 0;
+  assert.equal(await sync(pc, 'k', seen), seen);
+  assert.equal(g.requests, 1);
 });
 test('one request when nothing has changed, and nothing is committed', async () => {
   const g = fakeGitHub(), pc = fakeDevice(recipe('a', 5));

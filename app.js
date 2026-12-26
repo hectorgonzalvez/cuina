@@ -6,12 +6,14 @@ import { closeForm, isDirty, openForm } from './js/form.js';
 import { LANG } from './js/lang.js';
 import { TYPES, coverOf, findDurations, fmtMin, mergeRecipes, newId, queryRecipes, scaleIngredient, tagsOf, totalTime } from './js/recipe.js';
 import { REPO, SyncError, isKey, sync } from './js/sync.js';
+import { cleanItems, deleteItem, editItem, groupItems, isBuyable, mergeItems, newItem, scaledText } from './js/shopping.js';
 import { TYPE_COLOR, tileStyle } from './js/tile.js';
 import { stopTimer, timerText, toggleTimer } from './js/timers.js';
 import { $, escHtml, loadPhotos, photoTag, showDialog, toast } from './js/ui.js';
 
 const LAST_BACKUP = 'cuina-last-backup';
 const SYNC_KEY = 'cuina-sync-key', SYNC_SEEN = 'cuina-sync-seen', SYNC_AT = 'cuina-sync-at';
+const SHOPPING = 'cuina-compra';
 const app = $('#app');
 
 let recipes = new Map();   // id → recipe, deleted ones included
@@ -20,6 +22,7 @@ let listScroll = 0;
 let route = { view: '' };
 let buried = [];           // recipes from a backup that are deleted here
 let importNote = '';
+let choosing = new Set();  // ingredient positions to add to the shopping list
 const checked = new Map(); // recipe id → Set of ingredient positions
 const amounts = new Map(); // recipe id → servings, or multiplier if servings are unknown
 
@@ -58,7 +61,7 @@ function listView() {
   all.flatMap(tagsOf).forEach(t => tags.set(t, (tags.get(t) || 0) + 1));
   if (!tags.has(filters.tag)) filters.tag = '';
   return `<header class="top"><div class="head"><div><h1>${LANG.app}</h1><small id="count"></small></div>
-      <a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
+      <a class="btn small" href="#/compra">${T.shopping(toBuy())}</a><a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
     ${reminder(all)}
     <input class="search" id="q" type="search" value="${escHtml(filters.q)}" placeholder="${T.search}" aria-label="${T.search}" autocomplete="off">
     <div class="types">${TYPES.map(k => `<button data-act="type" data-k="${k}" aria-pressed="${filters.type === k}" style="--c:${TYPE_COLOR[k]}">${LANG.types[k]}</button>`).join('')}</div>
@@ -115,6 +118,7 @@ function recipeView(r) {
       ${r.servings ? '' : `<small>${T.noServings}</small>`}
       ${ingredientList(r)}
       ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}
+      ${r.ingredients.some(isBuyable) ? `<button class="btn" data-act="choose-open">${T.buy}</button>` : ''}
       ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/1">${T.start}</a>` : ''}</section>
     <section class="col"><h2>${T.steps}</h2><ol class="steps">${r.steps.map(s => `<li><p>${escHtml(s.text)}</p>${s.photo ? `<button class="thumb wide" data-act="photo" data-photo-id="${s.photo}" aria-label="${T.photo}">${photoTag(s.photo)}</button>` : ''}</li>`).join('')}</ol>
       ${others.length ? `<div class="gallery">${others.map(p => `<button class="thumb" data-act="photo" data-photo-id="${p.id}" aria-label="${T.photo}">${photoTag(p.id, LANG.photoKinds[p.kind])}</button>`).join('')}</div>` : ''}
@@ -123,6 +127,67 @@ function recipeView(r) {
       <div class="row"><a class="btn small" href="#/nova/${r.id}">${T.duplicate}</a><button class="btn small" data-act="remove">${T.remove}</button></div></section>
     </article>`;
 }
+
+// ── Shopping list ────────────────────────────────────────────────────────────
+// Read every time, because another tab may have changed it
+function shopping() {
+  try { return cleanItems(JSON.parse(store.get(SHOPPING) || '[]')); } catch { return []; }
+}
+function saveShopping(items) {
+  try { localStorage.setItem(SHOPPING, JSON.stringify(items)); return true; } catch (err) { console.error(err); toast(LANG.saveFailed); return false; }
+}
+function changeShopping(changed) {
+  if (!saveShopping(mergeItems(shopping(), changed))) return false;
+  navigator.storage?.persist?.();
+  syncSoon(2000);
+  if (route.view === 'compra') drawShopping();
+  return true;
+}
+function removeItems(items) {
+  const gone = items.map(deleteItem);
+  if (!changeShopping(gone)) return;
+  toast(LANG.shopping.removed(items.length), LANG.undo, () => changeShopping(items.map((x, i) => editItem({ ...x, updatedAt: gone[i].updatedAt }, {}))));
+}
+const onList = () => shopping().filter(x => !x.deleted);
+const toBuy = () => groupItems(onList()).filter(g => !g.done).length;
+
+function shoppingView() {
+  const T = LANG.shopping;
+  return `<nav class="bar"><button data-act="back">${LANG.back}</button></nav><div class="page narrow"><div><h1>${T.title}</h1><small id="left" role="status"></small></div>
+    <form id="buy-form" class="add"><input id="buy" aria-label="${T.addLabel}" placeholder="${T.example}" autocomplete="off" enterkeyhint="done"><button class="btn main">${T.add}</button></form>
+    <div id="shopping"></div></div>`;
+}
+function shoppingRow(g) {
+  const [first] = g.items, many = g.items.length > 1, q = scaleIngredient(first.text);
+  const text = many ? `${escHtml(g.name)}${g.total ? `: <strong>${escHtml(g.total)}</strong>` : ''}` : `${escHtml(q.before)}${q.qty ? `<strong>${escHtml(q.qty)}</strong>` : ''}${escHtml(q.after)}`;
+  const detail = many ? g.items.map(x => x.recipe ? `${x.text} (${x.recipe})` : x.text).join(' · ') : first.recipe;
+  return `<li><button data-act="buy" data-k="${g.items.map(x => x.id).join(' ')}" aria-pressed="${g.done}"><i style="${g.done ? tileStyle(g.name) : ''}"></i>
+    <span>${text}${detail ? `<small>${escHtml(detail)}</small>` : ''}</span></button></li>`;
+}
+function drawShopping() {
+  const T = LANG.shopping, items = onList(), groups = groupItems(items), left = groups.filter(g => !g.done), bought = groups.filter(g => g.done);
+  const from = new Map(items.filter(x => x.recipeId).map(x => [x.recipeId, x.recipe]));
+  $('#left').textContent = items.length ? T.left(left.length) : '';
+  $('#shopping').innerHTML = items.length ? `<ul class="ing">${left.map(shoppingRow).join('')}</ul>
+    ${bought.length ? `<h2>${T.bought}</h2><ul class="ing">${bought.map(shoppingRow).join('')}</ul><button class="btn small" data-act="clear-bought">${T.clearBought}</button>` : ''}
+    ${from.size ? `<h2>${T.recipes}</h2><ul class="from">${[...from].map(([id, name]) => `<li>${recipes.get(id)?.name ? `<a href="#/r/${id}">${escHtml(name)}</a>` : `<span>${escHtml(name)}</span>`}<button data-act="drop-recipe" data-k="${id}" aria-label="${escHtml(T.dropRecipe(name))}">×</button></li>`).join('')}</ul>` : ''}` : `<p>${T.empty}</p>`;
+}
+function showChoices(r) {
+  const T = LANG.shopping, factor = factorOf(r), again = onList().some(x => x.recipeId === r.id);
+  showDialog(`<h2>${T.choose}</h2><p>${T.chooseHint}${again ? ` ${T.again}` : ''}</p><ul class="ing">${r.ingredients.map((text, i) => {
+    if (!isBuyable(text)) return `<li class="sub">${escHtml(text.slice(0, -1))}</li>`;
+    const on = choosing.has(i);
+    return `<li><button data-act="choose" data-k="${i}" aria-pressed="${on}"><i style="${on ? tileStyle(text) : ''}"></i><span>${escHtml(scaledText(text, factor))}</span></button></li>`;
+  }).join('')}</ul>`, `<button class="btn main" data-act="choose-done" ${choosing.size ? '' : 'disabled'}>${T.confirm(choosing.size)}</button>`);
+}
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'buy-form') return;
+  e.preventDefault();
+  const items = $('#buy').value.split(/,(?!\d)/).map(x => newItem(x)).filter(x => x.text);
+  if (items.length && changeShopping(items)) $('#buy').value = '';
+  $('#buy').focus();
+});
+addEventListener('storage', e => { if (e.key === SHOPPING) showNews(); });
 
 // ── Cooking ──────────────────────────────────────────────────────────────────
 function cookView(r, i) {
@@ -153,6 +218,8 @@ const SYNC_EVERY = 30000, SYNC_RETRY = 300000;
 let syncing = false, syncAgain = false, syncTimer, syncError = '', syncNote = '', syncStarted = 0;
 const device = {
   recipes: () => recipes,
+  shopping,
+  saveShopping: items => { if (!saveShopping(items)) throw new SyncError('storage'); showNews(); },
   photoKeys, getPhoto,
   saveRecipes: async list => { if (!await saveAll(list, [], true)) throw new SyncError('storage'); showNews(); },
   savePhoto: async photo => { if (!await saveAll([], [photo], true)) throw new SyncError('storage'); }
@@ -200,7 +267,9 @@ function setSyncNote(text) {
 // Shows what has arrived, without disturbing whoever is cooking, writing or searching
 function showNews() {
   if (['cuina', 'edita', 'nova'].includes(route.view)) return;
-  if (document.activeElement?.id === 'q') drawWall(); else refresh();
+  if (route.view === 'compra') drawShopping();
+  else if (document.activeElement?.id === 'q') drawWall();
+  else refresh();
 }
 function syncIfStale() { if (!document.hidden && Date.now() - syncStarted > SYNC_EVERY) syncSoon(); }
 document.addEventListener('visibilitychange', syncIfStale);
@@ -298,6 +367,7 @@ function render() {
   keepAwake(route.view === 'cuina');
   document.title = found ? `${r.name} · ${LANG.app}` : LANG.app;
   if (route.view === 'copia') app.innerHTML = backupView();
+  else if (route.view === 'compra') { app.innerHTML = shoppingView(); drawShopping(); }
   else if (route.view === 'nova') openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm);
   else if (route.view === 'edita' && found) openForm(app, r, false, saveForm);
   else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, Math.min(Math.max(route.step, 1), r.steps.length) - 1);
@@ -337,6 +407,31 @@ const actions = {
     checked.set(id, set);
     b.setAttribute('aria-pressed', on);
     $('i', b).outerHTML = `<i style="${on ? tileStyle(recipes.get(id).ingredients[i]) : ''}"></i>`;
+  },
+  buy: b => {
+    const ids = b.dataset.k.split(' '), done = b.getAttribute('aria-pressed') !== 'true';
+    changeShopping(onList().filter(x => ids.includes(x.id)).map(x => editItem(x, { done })));
+  },
+  'clear-bought': () => removeItems(onList().filter(x => x.done)),
+  'drop-recipe': b => removeItems(onList().filter(x => x.recipeId === b.dataset.k)),
+  // Ingredients already ticked in the recipe are at hand, so they start out unselected
+  'choose-open': () => {
+    const r = recipes.get(route.id), have = checked.get(r.id) || new Set();
+    choosing = new Set([...r.ingredients.keys()].filter(i => isBuyable(r.ingredients[i]) && !have.has(i)));
+    showChoices(r);
+  },
+  choose: b => {
+    const i = Number(b.dataset.k), d = $('#dialog'), top = d.scrollTop;
+    if (!choosing.delete(i)) choosing.add(i);
+    showChoices(recipes.get(route.id));
+    d.scrollTop = top;
+    $(`[data-act="choose"][data-k="${i}"]`, d).focus({ preventScroll: true });
+  },
+  'choose-done': () => {
+    const r = recipes.get(route.id), factor = factorOf(r), old = onList().filter(x => x.recipeId === r.id).map(deleteItem);
+    const items = [...choosing].sort((a, b) => a - b).map(i => newItem(scaledText(r.ingredients[i], factor), r));
+    $('#dialog').close();
+    if (changeShopping([...old, ...items])) toast(LANG.shopping.added(items.length), LANG.shopping.see, () => go('#/compra'));
   },
   less: () => changeAmount(-1),
   more: () => changeAmount(1),

@@ -26,6 +26,7 @@ export const LANG = {
     add: 'Nova recepta',
     addShort: 'Afig',
     data: 'Dades',
+    shopping: c => c ? `Compra (${c})` : 'Compra',
     none: 'Cap recepta coincidix amb la busca.',
     clear: 'Lleva els filtres',
     emptyTitle: 'Encara no hi ha receptes',
@@ -47,6 +48,7 @@ export const LANG = {
     scaled: 'Els passos conserven les quantitats originals.',
     check: 'Revisa les quantitats assenyalades amb *: tenen xifres que no s\'han recalculat.',
     start: 'Comença a cuinar',
+    buy: 'Afig a la compra',
     prep: t => `${t} de preparació`,
     cook: t => `${t} de cocció`,
     notes: 'Notes',
@@ -60,6 +62,26 @@ export const LANG = {
     removed: name => `S'ha esborrat «${name}».`,
     photo: 'Obri la foto',
     copyName: name => `${name} (còpia)`
+  },
+
+  shopping: {
+    title: 'Llista de la compra',
+    left: c => c ? `${n(c, 'cosa', 'coses')} per comprar` : 'Ja ho tens tot',
+    add: 'Afig',
+    addLabel: 'Afig a la llista',
+    example: 'Pa, llet, 6 ous…',
+    empty: 'No hi ha res en la llista. Escriu ací dalt el que et falta, o obri una recepta i toca «Afig a la compra».',
+    recipes: 'Receptes de la llista',
+    dropRecipe: name => `Lleva «${name}» de la llista`,
+    bought: 'Comprat',
+    clearBought: 'Lleva el comprat',
+    removed: c => `${n(c, 'cosa llevada', 'coses llevades')} de la llista.`,
+    choose: 'Què has de comprar?',
+    chooseHint: 'Desmarca el que ja tens a casa.',
+    again: 'Esta recepta ja està en la llista: se substituirà pel que tries ara.',
+    confirm: c => `Afig-ne ${c}`,
+    added: c => `${n(c, 'ingredient afegit', 'ingredients afegits')} a la compra.`,
+    see: 'Obri la llista'
   },
 
   cook: {

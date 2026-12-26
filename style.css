@@ -41,6 +41,7 @@ button:disabled{opacity:.4;cursor:default}
 .top{max-width:1400px;margin-inline:auto;padding:20px 16px 14px;display:grid;gap:12px}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .head>div{flex:1 1 150px}
+@media(max-width:480px){.head>div{flex-basis:100%}.head>a{flex:auto}}
 .search,.top select,.field input,.field select,.field textarea,.steps-edit textarea,.photos-edit select{width:100%;min-height:48px;padding:10px 14px;border:1.5px solid var(--line);background:#fff}
 .top select{width:auto;flex:1 1 90px;min-width:0;min-height:44px;padding:6px 10px}
 ::placeholder{color:var(--mute);opacity:1}
@@ -87,6 +88,15 @@ button:disabled{opacity:.4;cursor:default}
 .gallery,.photos-edit{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
 .notes{white-space:pre-line}
 
+/* Shopping list */
+.add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px}
+.add input{min-height:50px;padding:10px 14px;border:1.5px solid var(--line);background:#fff}
+#shopping{display:grid;gap:14px;justify-items:start}
+#shopping ul{justify-self:stretch}
+.ing small{display:block}
+.from li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1.5px solid var(--line)}
+.from button{flex:none;width:44px;height:48px;font-size:24px;color:var(--blue)}
+
 /* Cooking */
 .cook{min-height:100dvh;display:flex;flex-direction:column}
 .cook .bar{width:100%}
@@ -127,7 +137,8 @@ dialog{width:min(680px,100vw - 24px);max-height:90dvh;padding:16px;border:0;back
 dialog[open]{display:grid;gap:14px}
 dialog::backdrop{background:#14234Fb3}
 dialog img{object-fit:contain;height:auto;max-height:74dvh}
-dialog .btn{position:sticky;bottom:0}
+dialog .foot{position:sticky;bottom:-16px;margin:0 -16px -16px;padding:10px 16px 16px;background:var(--white)}
+dialog .foot .btn{flex:1}
 #timers{position:sticky;top:0;z-index:2;background:var(--honey)}
 #timers div{display:flex;align-items:center;gap:12px;max-width:1100px;margin-inline:auto;padding:2px 16px}
 #timers strong{font-size:20px;font-variant-numeric:tabular-nums}

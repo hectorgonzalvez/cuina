@@ -1,10 +1,10 @@
 // Keeps the app working without a connection. Recipes and photos are not here: they live in IndexedDB.
 
-const CACHE = 'cuina-v3';
+const CACHE = 'cuina-v4';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'fonts/sofia-sans-latin.woff2', 'fonts/sofia-sans-latin-ext.woff2',
-  ...['backup', 'db', 'form', 'lang', 'parse', 'photo', 'recipe', 'sync', 'tile', 'timers', 'ui', 'zip'].map(f => `js/${f}.js`)
+  ...['backup', 'db', 'form', 'lang', 'parse', 'photo', 'recipe', 'shopping', 'sync', 'tile', 'timers', 'ui', 'zip'].map(f => `js/${f}.js`)
 ];
 const WAIT = 3000; // on a slow network the saved copy opens instead
 

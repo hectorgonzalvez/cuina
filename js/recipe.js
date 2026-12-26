@@ -55,7 +55,7 @@ function toNumber(s) {
   }
   return v;
 }
-function fmtNumber(v, unit) {
+export function fmtNumber(v, unit) {
   if (/^(kg|l|litres?|dl|cl)$/.test(unit)) return String(Math.round(v * 100) / 100).replace('.', ',');
   if (v >= 100) return String(Math.round(v / 5) * 5);
   if (v >= 10 || /^(g|gr|grams?|ml)$/.test(unit)) return String(Math.max(1, Math.round(v)));
@@ -63,6 +63,13 @@ function fmtNumber(v, unit) {
   const [sign, near] = [['', 0], ...Object.entries(FRAC), ['', 1]].reduce((a, b) => Math.abs(b[1] - rest) < Math.abs(a[1] - rest) ? b : a);
   if (!whole && near === 0) return String(Math.max(0.05, Math.round(v * 20) / 20)).replace('.', ',');
   return near === 1 ? String(whole + 1) : `${whole || ''}${sign}`;
+}
+
+// The main quantity of an ingredient as a number. A range gives its upper end.
+export function readQuantity(text) {
+  const m = HALF_WORD.test(text) ? null : QTY.exec(text);
+  if (!m) return { before: '', value: null, unit: '', after: text };
+  return { before: text.slice(0, m.index), value: toNumber(m[3] || m[1]), unit: (m[4] || '').trim(), after: text.slice(m.index + m[0].length) };
 }
 
 // Splits an ingredient around its main quantity and scales it.
