@@ -37,6 +37,21 @@ export function tagsOf(r) {
 }
 export const parseTags = text => [...new Set(String(text || '').split(',').map(x => cleanLine(x).toLowerCase()).filter(Boolean))];
 
+// Completes the tag being typed (the text after the last comma) with the ones already in use,
+// the most used first. `done` are the tags before it; `partial` is what is left to complete.
+export function suggestTags(text, recipes, limit = 8) {
+  const parts = String(text || '').split(',');
+  let partial = cleanLine(parts.pop()).toLowerCase();
+  const counts = new Map();
+  recipes.flatMap(r => r.tags).forEach(t => { if (t !== QUICK_TAG) counts.set(t, (counts.get(t) || 0) + 1); });
+  // A tag written in full is finished: what follows is a new one
+  if (counts.has(partial)) { parts.push(partial); partial = ''; }
+  const done = parseTags(parts.join(',')), start = ` ${fold(partial)}`;
+  const tags = [...counts.keys()].filter(t => !done.includes(t) && ` ${fold(t)}`.includes(start))
+    .sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b, 'ca')).slice(0, limit);
+  return { done, partial, tags };
+}
+
 export const coverOf = r => r.photos.find(p => p.kind === 'plat')?.id || null;
 export const photoIds = r => [...r.photos.map(p => p.id), ...r.steps.map(s => s.photo).filter(Boolean)];
 

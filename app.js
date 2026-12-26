@@ -406,10 +406,10 @@ function render() {
   else if (route.view === 'menu') app.innerHTML = planner.view();
   else if (route.view === 'fotos') { app.innerHTML = desk.view(); desk.drawStatus(); }
   else if (route.view === 'nova') {
-    openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm, shared);
+    openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm, live(), shared);
     shared = null;
   }
-  else if (route.view === 'edita' && found) openForm(app, r, false, saveForm);
+  else if (route.view === 'edita' && found) openForm(app, r, false, saveForm, live());
   else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, Math.min(Math.max(route.step, 1), r.steps.length) - 1);
   else if (route.view === 'r' && found) app.innerHTML = recipeView(r);
   else {

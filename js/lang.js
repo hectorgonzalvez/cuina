@@ -190,6 +190,7 @@ export const LANG = {
     badPhoto: name => `No s'ha pogut obrir «${name}». Prova amb una imatge JPG, PNG o WebP.`,
     tags: 'Etiquetes',
     tagsHint: 'Separades per comes. «ràpid» s\'afig a soles si la recepta dura 45 minuts o menys.',
+    tagOptions: 'Etiquetes ja usades',
     emoji: 'Emoji',
     notes: 'Notes',
     source: 'Font',

@@ -1,6 +1,6 @@
 // Keeps the app working without a connection. Recipes and photos are not here: they live in IndexedDB.
 
-const CACHE = 'cuina-v5';
+const CACHE = 'cuina-v6';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'fonts/sofia-sans-latin.woff2', 'fonts/sofia-sans-latin-ext.woff2',

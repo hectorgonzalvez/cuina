@@ -3,19 +3,20 @@
 import { LANG } from './lang.js';
 import { parseRecipe } from './parse.js';
 import { compressPhoto } from './photo.js';
-import { PHOTO_KINDS, TYPES, cleanEmoji, cleanLine, minutes, newId, parseTags, photoIds, splitLines } from './recipe.js';
+import { PHOTO_KINDS, TYPES, cleanEmoji, cleanLine, minutes, newId, parseTags, photoIds, splitLines, suggestTags } from './recipe.js';
 import { $, escHtml, loadPhotos, photoTag, setPhotoUrl, toast } from './ui.js';
 
 const T = LANG.form;
-let draft, pending, dirty, busy, onSave, root;
+let draft, pending, dirty, busy, onSave, root, others;
 
 export const isDirty = () => !!draft && dirty;
 export const closeForm = () => { draft = null; };
 
 // recipe: the one to edit, or null for a new one. onSave(recipe, newPhotos) stores it.
+// recipes: the stored ones, whose tags are suggested.
 // shared: { title, text, url } sent from another app, to start a new recipe with.
-export function openForm(el, recipe, isNew, save, shared) {
-  root = el; onSave = save; pending = new Map(); dirty = false; busy = 0;
+export function openForm(el, recipe, isNew, save, recipes, shared) {
+  root = el; onSave = save; others = recipes; pending = new Map(); dirty = false; busy = 0;
   draft = structuredClone(recipe) || {
     id: newId(), name: '', type: 'primeres', prep: null, cook: null, servings: null, ingredients: [], steps: [],
     tags: [], emoji: '', photos: [], notes: '', source: '', favorite: false, rating: 0, createdAt: 0, updatedAt: 0
@@ -29,7 +30,7 @@ export function openForm(el, recipe, isNew, save, shared) {
 function draw(isNew, canPaste) {
   if (!draft.steps.length) draft.steps.push({ text: '', photo: null });
   root.innerHTML = view(isNew, canPaste);
-  drawSteps(); drawPhotos();
+  drawSteps(); drawPhotos(); drawTags();
 }
 
 const field = (id, label, control, hint) =>
@@ -55,7 +56,8 @@ function view(isNew, canPaste) {
       <button type="button" class="btn small" data-form="add-step">${T.addStep}</button></fieldset>
     <fieldset><legend>${T.photos}</legend><small>${T.photosHint}</small><ul id="photos" class="photos-edit"></ul>
       <div class="row">${pickers('recipe')}</div></fieldset>
-    ${field('tags', T.tags, input('tags', draft.tags.join(', '), 'aria-describedby="h-tags"'), T.tagsHint)}
+    ${field('tags', T.tags, `${input('tags', draft.tags.join(', '), 'aria-describedby="h-tags" autocapitalize="none"')}
+      <div id="tag-options" class="row" role="group" aria-label="${T.tagOptions}"></div>`, T.tagsHint)}
     ${field('emoji', T.emoji, input('emoji', draft.emoji, 'class="tiny"'))}
     ${field('notes', T.notes, `<textarea id="f-notes" rows="3">${escHtml(draft.notes)}</textarea>`)}
     ${field('source', T.source, input('source', draft.source, 'aria-describedby="h-source"'), T.sourceHint)}
@@ -80,6 +82,20 @@ function drawPhotos() {
     <select data-kind="${i}" aria-label="${T.kind}">${PHOTO_KINDS.map(k => `<option value="${k}" ${k === p.kind ? 'selected' : ''}>${LANG.photoKinds[k]}</option>`).join('')}</select>
     <button type="button" class="btn small" data-form="drop-photo" data-i="${i}">${T.removePhoto}</button></li>`).join('');
   loadPhotos($('#photos'));
+}
+
+// The first suggestion is marked when Enter would take it
+function drawTags() {
+  const { partial, tags } = suggestTags($('#f-tags').value, others);
+  $('#tag-options').innerHTML = tags.map((t, i) =>
+    `<button type="button" class="btn small ${partial && !i ? 'first' : ''}" data-tag="${escHtml(t)}">${escHtml(t)}</button>`).join('');
+}
+function addTag(tag) {
+  const el = $('#f-tags');
+  el.value = `${[...suggestTags(el.value, others).done, tag].join(', ')}, `;
+  dirty = true;
+  drawTags();
+  el.focus();
 }
 
 // The original file is kept until saving, so changing the kind can compress it again
@@ -169,12 +185,20 @@ document.addEventListener('input', e => {
   if (!draft || !e.target.closest('#form') || e.target.type === 'file') return;
   dirty = true;
   if (e.target.dataset.step) draft.steps[e.target.dataset.step].text = e.target.value;
+  if (e.target.id === 'f-tags') drawTags();
 });
 document.addEventListener('change', e => {
   if (!draft) return;
   if (e.target.dataset.pick) pick(e.target);
   else if (e.target.dataset.kind) changeKind(e.target);
 });
+document.addEventListener('keydown', e => {
+  if (!draft || e.key !== 'Enter' || e.target.id !== 'f-tags' || e.isComposing) return;
+  const { partial, tags } = suggestTags(e.target.value, others);
+  if (partial && tags.length) { e.preventDefault(); addTag(tags[0]); }
+});
+// Keeps the phone keyboard open while a suggestion is tapped
+document.addEventListener('pointerdown', e => { if (e.target.closest('[data-tag]')) e.preventDefault(); });
 document.addEventListener('paste', e => {
   if (!draft || !e.target.dataset?.step) return;
   const lines = splitLines(e.clipboardData.getData('text'));
@@ -189,6 +213,8 @@ document.addEventListener('paste', e => {
   drawSteps(i + lines.length - 1);
 });
 document.addEventListener('click', e => {
+  const tag = e.target.closest('[data-tag]');
+  if (tag && draft) { addTag(tag.dataset.tag); return; }
   const b = e.target.closest('[data-form]');
   if (!b || !draft) return;
   if (b.dataset.form === 'fill') { fill(); return; }

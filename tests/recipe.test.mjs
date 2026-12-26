@@ -1,7 +1,7 @@
 // Run with: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scaleIngredient, findDurations, normalizeRecipe, mergeRecipes, queryRecipes, splitLines, tagsOf } from '../js/recipe.js';
+import { scaleIngredient, findDurations, normalizeRecipe, mergeRecipes, queryRecipes, splitLines, suggestTags, tagsOf } from '../js/recipe.js';
 import { readZip, writeZip } from '../js/zip.js';
 import { buildBackup, readBackup } from '../js/backup.js';
 
@@ -72,4 +72,13 @@ test('damaged backup is rejected', async () => {
   const bytes = new Uint8Array(await writeZip([{ name: 'a.txt', bytes: new TextEncoder().encode('hola') }]).arrayBuffer());
   bytes[36] ^= 1;
   await assert.rejects(readZip(bytes.buffer), /damaged/);
+});
+
+test('suggestTags completes the tag being typed with the ones in use', () => {
+  const recipes = [['vegetarià', 'forn'], ['forn', 'ràpid'], ['festa de nadal']].map(tags => ({ tags }));
+  assert.deepEqual(suggestTags('', recipes).tags, ['forn', 'festa de nadal', 'vegetarià']);
+  assert.deepEqual(suggestTags('forn, Vegetaria', recipes), { done: ['forn'], partial: 'vegetaria', tags: ['vegetarià'] });
+  assert.deepEqual(suggestTags('nad', recipes).tags, ['festa de nadal']);
+  assert.deepEqual(suggestTags('forn', recipes), { done: ['forn'], partial: '', tags: ['festa de nadal', 'vegetarià'] });
+  assert.deepEqual(suggestTags('nova', recipes).tags, []);
 });
