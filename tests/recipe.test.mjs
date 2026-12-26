@@ -1,4 +1,4 @@
-// Run with: node --test tests/recipe.test.mjs
+// Run with: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scaleIngredient, findDurations, normalizeRecipe, mergeRecipes, queryRecipes, splitLines, tagsOf } from '../js/recipe.js';

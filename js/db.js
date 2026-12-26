@@ -1,4 +1,4 @@
-// IndexedDB storage. Recipes and photos live only on this device.
+// IndexedDB storage. This device always holds every recipe and photo.
 
 import { photoIds } from './recipe.js';
 
@@ -16,6 +16,7 @@ export async function openDb() {
 }
 export const allRecipes = () => result(db.transaction('recipes').objectStore('recipes').getAll());
 export const getPhoto = async id => (await result(db.transaction('photos').objectStore('photos').get(id)))?.blob || null;
+export const photoKeys = () => result(db.transaction('photos').objectStore('photos').getAllKeys());
 
 // Recipes and their photos are written together, or not at all
 export function save(recipes, photos = []) {

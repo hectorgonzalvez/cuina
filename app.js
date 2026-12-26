@@ -1,15 +1,17 @@
 // Views and navigation. The page shown depends on the address: #/r/ID, #/cuina/ID/STEP...
 
 import { buildBackup, readBackup } from './js/backup.js';
-import { allRecipes, cleanPhotos, getPhoto, openDb, save } from './js/db.js';
+import { allRecipes, cleanPhotos, getPhoto, openDb, photoKeys, save } from './js/db.js';
 import { closeForm, isDirty, openForm } from './js/form.js';
 import { LANG } from './js/lang.js';
 import { TYPES, coverOf, findDurations, fmtMin, mergeRecipes, newId, queryRecipes, scaleIngredient, tagsOf, totalTime } from './js/recipe.js';
+import { REPO, SyncError, isKey, sync } from './js/sync.js';
 import { TYPE_COLOR, tileStyle } from './js/tile.js';
 import { stopTimer, timerText, toggleTimer } from './js/timers.js';
 import { $, escHtml, loadPhotos, photoTag, showDialog, toast } from './js/ui.js';
 
 const LAST_BACKUP = 'cuina-last-backup';
+const SYNC_KEY = 'cuina-sync-key', SYNC_SEEN = 'cuina-sync-seen', SYNC_AT = 'cuina-sync-at';
 const app = $('#app');
 
 let recipes = new Map();   // id → recipe, deleted ones included
@@ -24,19 +26,24 @@ const amounts = new Map(); // recipe id → servings, or multiplier if servings 
 const live = () => [...recipes.values()].filter(r => !r.deleted);
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* the reminder just stays */ } }
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* the reminder just stays */ } },
+  remove: k => { try { localStorage.removeItem(k); } catch { /* nothing stored */ } }
 };
 
-async function saveAll(list, photos) {
+async function saveAll(list, photos, fromSync = false) {
+  // Set first, so a sync running meanwhile already compares with this edit
+  const before = list.map(r => [r.id, recipes.get(r.id)]);
+  list.forEach(r => recipes.set(r.id, r));
   try {
     await save(list, photos);
   } catch (err) {
     console.error(err);
+    before.forEach(([id, r]) => r ? recipes.set(id, r) : recipes.delete(id));
     toast(LANG.saveFailed);
     return false;
   }
-  list.forEach(r => recipes.set(r.id, r));
   navigator.storage?.persist?.();
+  if (!fromSync) syncSoon(2000);
   return true;
 }
 const touch = r => ({ ...r, updatedAt: Date.now() });
@@ -51,7 +58,7 @@ function listView() {
   all.flatMap(tagsOf).forEach(t => tags.set(t, (tags.get(t) || 0) + 1));
   if (!tags.has(filters.tag)) filters.tag = '';
   return `<header class="top"><div class="head"><div><h1>${LANG.app}</h1><small id="count"></small></div>
-      <a class="btn small" href="#/copia">${T.backup}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
+      <a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
     ${reminder(all)}
     <input class="search" id="q" type="search" value="${escHtml(filters.q)}" placeholder="${T.search}" aria-label="${T.search}" autocomplete="off">
     <div class="types">${TYPES.map(k => `<button data-act="type" data-k="${k}" aria-pressed="${filters.type === k}" style="--c:${TYPE_COLOR[k]}">${LANG.types[k]}</button>`).join('')}</div>
@@ -61,6 +68,7 @@ function listView() {
   </header><ul class="wall" id="wall"></ul>`;
 }
 function reminder(all) {
+  if (store.get(SYNC_KEY)) return syncError && syncError !== 'offline' ? `<a class="reminder" href="#/copia">${LANG.list.syncFailed}</a>` : '';
   const last = Number(store.get(LAST_BACKUP)) || 0;
   const changes = last ? [...recipes.values()].filter(r => r.updatedAt > last).length : all.length;
   return changes ? `<a class="reminder" href="#/copia">${last ? LANG.list.pending(changes) : LANG.list.noBackup}</a>` : '';
@@ -139,11 +147,92 @@ async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && route.view === 'cuina') keepAwake(true); });
 
+// ── Sync ─────────────────────────────────────────────────────────────────────
+const SYNC_EVERY = 30000, SYNC_RETRY = 300000;
+let syncing = false, syncAgain = false, syncTimer, syncError = '', syncNote = '', syncStarted = 0;
+const device = {
+  recipes: () => recipes,
+  photoKeys, getPhoto,
+  saveRecipes: async list => { if (!await saveAll(list, [], true)) throw new SyncError('storage'); showNews(); },
+  savePhoto: async photo => { if (!await saveAll([], [photo], true)) throw new SyncError('storage'); }
+};
+const fmtDate = ms => new Date(ms).toLocaleString('ca', { dateStyle: 'long', timeStyle: 'short' });
+
+function syncSoon(ms = 0) {
+  clearTimeout(syncTimer);
+  if (store.get(SYNC_KEY)) syncTimer = setTimeout(runSync, ms);
+}
+async function runSync() {
+  const key = store.get(SYNC_KEY), T = LANG.sync;
+  if (!key) return;
+  if (syncing) { syncAgain = true; return; }
+  const errorBefore = syncError;
+  let photosCame = false;
+  syncing = true; syncAgain = false; syncStarted = Date.now();
+  setSyncNote(T.working);
+  try {
+    const seen = await sync(device, key, store.get(SYNC_SEEN), (way, i, total) => {
+      if (way === 'down') photosCame = true;
+      setSyncNote(T[way](i, total));
+    });
+    if (store.get(SYNC_KEY) === key) { store.set(SYNC_SEEN, seen); store.set(SYNC_AT, Date.now()); }
+    syncError = '';
+  } catch (err) {
+    console.error(err);
+    syncError = err.kind || 'other';
+  }
+  syncing = false;
+  setSyncNote('');
+  if (photosCame || syncError !== errorBefore) showNews();
+  if (syncAgain) syncSoon(); else if (syncError === 'offline' || syncError === 'busy') syncSoon(SYNC_RETRY);
+}
+function syncText() {
+  if (syncNote) return syncNote;
+  if (syncError) return LANG.sync.errors[syncError];
+  const at = Number(store.get(SYNC_AT));
+  return at ? LANG.sync.done(fmtDate(at)) : '';
+}
+function setSyncNote(text) {
+  syncNote = text;
+  if ($('#sync-status')) $('#sync-status').textContent = syncText();
+}
+// Shows what has arrived, without disturbing whoever is cooking, writing or searching
+function showNews() {
+  if (['cuina', 'edita', 'nova'].includes(route.view)) return;
+  if (document.activeElement?.id === 'q') drawWall(); else refresh();
+}
+function syncIfStale() { if (!document.hidden && Date.now() - syncStarted > SYNC_EVERY) syncSoon(); }
+document.addEventListener('visibilitychange', syncIfStale);
+addEventListener('focus', syncIfStale);
+addEventListener('online', () => syncSoon());
+
+function syncPanel() {
+  const T = LANG.sync;
+  if (store.get(SYNC_KEY)) return `<section class="panel"><h2>${T.title}</h2><p id="sync-status" role="status">${escHtml(syncText())}</p>
+      <div class="row"><button class="btn main" data-act="sync">${T.now}</button><button class="btn" data-act="disconnect">${T.disconnect}</button></div></section>`;
+  const url = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({ name: T.keyName(matchMedia('(pointer:coarse)').matches), description: REPO, expires_in: 'none', contents: 'write' })}`;
+  return `<section class="panel"><h2>${T.title}</h2><p>${T.intro}</p>
+      <ol class="howto">${T.how.map(([link, text]) => `<li>${link ? `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${link}</a>` : ''}${text}</li>`).join('')}</ol>
+      <form id="sync-form" class="field"><label for="sync-key">${T.key}</label><input id="sync-key" type="password" autocomplete="off" required><button class="btn main">${T.connect}</button></form></section>`;
+}
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'sync-form') return;
+  e.preventDefault();
+  const key = $('#sync-key').value.trim();
+  if (!isKey(key)) { toast(LANG.sync.badKey); return; }
+  store.set(SYNC_KEY, key);
+  store.remove(SYNC_SEEN); store.remove(SYNC_AT);
+  syncError = '';
+  runSync();
+  render();
+});
+
 // ── Backup ───────────────────────────────────────────────────────────────────
 function backupView() {
   const T = LANG.backup, last = Number(store.get(LAST_BACKUP));
   return `<nav class="bar"><button data-act="back">${LANG.back}</button></nav><div class="page narrow"><h1>${T.title}</h1><p>${T.intro}</p>
-    <section class="panel"><h2>${T.exportTitle}</h2><p>${T.exportText} ${last ? T.last(new Date(last).toLocaleString('ca', { dateStyle: 'long', timeStyle: 'short' })) : T.never}</p>
+    ${syncPanel()}
+    <section class="panel"><h2>${T.exportTitle}</h2><p>${T.exportText} ${last ? T.last(fmtDate(last)) : T.never}</p>
       <button class="btn main" data-act="export" ${live().length ? '' : 'disabled'}>${T.export}</button></section>
     <section class="panel"><h2>${T.importTitle}</h2><p>${T.importText}</p>
       <label class="btn">${T.import}<input type="file" id="import" accept=".zip,.json,application/zip,application/json"></label>
@@ -273,6 +362,13 @@ const actions = {
   'cook-ingredients': () => showDialog(`<h2>${LANG.cook.ingredients}</h2>${ingredientList(recipes.get(route.id))}`),
   timer: b => { toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(route.id).name, route.step), Number(b.dataset.secs)); refresh(); },
   'stop-timer': b => { stopTimer(b.dataset.key); if (route.view === 'cuina') render(); },
+  sync: () => runSync(),
+  disconnect: () => {
+    [SYNC_KEY, SYNC_SEEN, SYNC_AT].forEach(store.remove);
+    syncError = '';
+    render();
+    toast(LANG.sync.disconnected);
+  },
   export: exportBackup,
   restore: async () => {
     const count = buried.length;
@@ -310,6 +406,7 @@ try {
   await cleanPhotos();
   recipes = new Map((await allRecipes()).map(r => [r.id, r]));
   navigate();
+  syncSoon();
 } catch (err) {
   console.error(err);
   app.innerHTML = `<p class="page narrow">${LANG.startFailed}</p>`;

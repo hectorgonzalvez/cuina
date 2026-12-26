@@ -25,14 +25,15 @@ export const LANG = {
     favorites: 'Preferides',
     add: 'Nova recepta',
     addShort: 'Afig',
-    backup: 'Còpia',
+    data: 'Dades',
     none: 'Cap recepta coincidix amb la busca.',
     clear: 'Lleva els filtres',
     emptyTitle: 'Encara no hi ha receptes',
     emptyText: 'Importa el fitxer de receptes que ja tens o escriu-ne una de nova.',
     import: 'Importa receptes',
     noBackup: 'Encara no has fet cap còpia de seguretat',
-    pending: c => `${n(c, 'canvi', 'canvis')} des de l'última còpia`
+    pending: c => `${n(c, 'canvi', 'canvis')} des de l'última còpia`,
+    syncFailed: "No s'ha pogut sincronitzar"
   },
 
   recipe: {
@@ -114,13 +115,42 @@ export const LANG = {
     discard: 'Tens canvis sense guardar. Vols eixir i perdre\'ls?'
   },
 
+  sync: {
+    title: 'Sincronització',
+    intro: 'Tingues les mateixes receptes i fotos al mòbil i a l\'ordinador. Es guarden també en el teu repositori privat de GitHub.',
+    how: [
+      ['Crea una clau en GitHub', '. L\'enllaç ja deixa emplenats el nom i els permisos.'],
+      ['', 'En «Repository access», tria «Only select repositories» i marca «cuina-dades».'],
+      ['', 'Prem «Generate token», copia la clau i apega-la ací.']
+    ],
+    keyName: phone => `La Meua Cuina (${phone ? 'mòbil' : 'ordinador'})`,
+    key: 'Clau',
+    connect: 'Connecta',
+    badKey: 'Esta clau no és correcta. Ha de començar per «github_pat_».',
+    now: 'Sincronitza ara',
+    disconnect: 'Desconnecta este dispositiu',
+    disconnected: 'Dispositiu desconnectat. Les receptes i les fotos continuen ací.',
+    working: 'Sincronitzant…',
+    down: (i, total) => `Baixant fotos: ${i} de ${total}`,
+    up: (i, total) => `Pujant fotos: ${i} de ${total}`,
+    done: d => `Tot sincronitzat. Última vegada: ${d}.`,
+    errors: {
+      offline: 'Ara no hi ha connexió. Se sincronitzarà quan torne.',
+      key: 'GitHub no accepta la clau: potser ha caducat o l\'has anul·lada. Desconnecta este dispositiu i posa\'n una de nova.',
+      access: 'La clau no té permís. Comprova que has triat el repositori «cuina-dades» i el permís «Contents» de lectura i escriptura.',
+      busy: 'GitHub no pot atendre més peticions ara. Es tornarà a provar en uns minuts.',
+      storage: 'No s\'han pogut guardar o llegir totes les dades en este dispositiu. Comprova que té espai lliure.',
+      other: 'No s\'ha pogut sincronitzar. Les receptes d\'este dispositiu no han canviat.'
+    }
+  },
+
   backup: {
-    title: 'Còpia de seguretat',
-    intro: 'Les receptes i les fotos es guarden només en este dispositiu. Fes una còpia de tant en tant i guarda-la en un altre lloc, com ara Drive o l\'ordinador.',
+    title: 'Les teues dades',
+    intro: 'Les receptes i les fotos es guarden en este dispositiu.',
     last: d => `Última còpia: ${d}.`,
     never: 'Encara no has fet cap còpia.',
     exportTitle: 'Guarda una còpia',
-    exportText: 'Un fitxer ZIP amb totes les receptes i les fotos.',
+    exportText: 'Un fitxer ZIP amb totes les receptes i les fotos. Guarda\'l en un altre lloc, com ara Drive o l\'ordinador.',
     export: 'Descarrega la còpia',
     exported: 'Còpia creada. Comprova que el fitxer està en les descàrregues.',
     missing: c => `Còpia creada, però ${n(c, 'foto no s\'ha trobat', 'fotos no s\'han trobat')}.`,
