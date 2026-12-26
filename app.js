@@ -1,0 +1,317 @@
+// Views and navigation. The page shown depends on the address: #/r/ID, #/cuina/ID/STEP...
+
+import { buildBackup, readBackup } from './js/backup.js';
+import { allRecipes, cleanPhotos, getPhoto, openDb, save } from './js/db.js';
+import { closeForm, isDirty, openForm } from './js/form.js';
+import { LANG } from './js/lang.js';
+import { TYPES, coverOf, findDurations, fmtMin, mergeRecipes, newId, queryRecipes, scaleIngredient, tagsOf, totalTime } from './js/recipe.js';
+import { TYPE_COLOR, tileStyle } from './js/tile.js';
+import { stopTimer, timerText, toggleTimer } from './js/timers.js';
+import { $, escHtml, loadPhotos, photoTag, showDialog, toast } from './js/ui.js';
+
+const LAST_BACKUP = 'cuina-last-backup';
+const app = $('#app');
+
+let recipes = new Map();   // id → recipe, deleted ones included
+let filters = { q: '', type: '', tag: '', fav: false, sort: 'az' };
+let listScroll = 0;
+let route = { view: '' };
+let buried = [];           // recipes from a backup that are deleted here
+let importNote = '';
+const checked = new Map(); // recipe id → Set of ingredient positions
+const amounts = new Map(); // recipe id → servings, or multiplier if servings are unknown
+
+const live = () => [...recipes.values()].filter(r => !r.deleted);
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* the reminder just stays */ } }
+};
+
+async function saveAll(list, photos) {
+  try {
+    await save(list, photos);
+  } catch (err) {
+    console.error(err);
+    toast(LANG.saveFailed);
+    return false;
+  }
+  list.forEach(r => recipes.set(r.id, r));
+  navigator.storage?.persist?.();
+  return true;
+}
+const touch = r => ({ ...r, updatedAt: Date.now() });
+
+// ── List ─────────────────────────────────────────────────────────────────────
+function listView() {
+  const all = live(), T = LANG.list;
+  if (!all.length) return `<div class="page narrow welcome"><div class="frieze" style="${tileStyle('sanefa')}"></div>
+    <h1>${LANG.app}</h1><h2>${T.emptyTitle}</h2><p>${T.emptyText}</p>
+    <a class="btn main" href="#/copia">${T.import}</a><a class="btn" href="#/nova">${T.add}</a></div>`;
+  const tags = new Map();
+  all.flatMap(tagsOf).forEach(t => tags.set(t, (tags.get(t) || 0) + 1));
+  if (!tags.has(filters.tag)) filters.tag = '';
+  return `<header class="top"><div class="head"><div><h1>${LANG.app}</h1><small id="count"></small></div>
+      <a class="btn small" href="#/copia">${T.backup}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
+    ${reminder(all)}
+    <input class="search" id="q" type="search" value="${escHtml(filters.q)}" placeholder="${T.search}" aria-label="${T.search}" autocomplete="off">
+    <div class="types">${TYPES.map(k => `<button data-act="type" data-k="${k}" aria-pressed="${filters.type === k}" style="--c:${TYPE_COLOR[k]}">${LANG.types[k]}</button>`).join('')}</div>
+    <div class="row"><select id="tag" aria-label="${T.tag}"><option value="">${T.allTags}</option>${[...tags].sort((a, b) => a[0].localeCompare(b[0], 'ca')).map(([t, c]) => `<option value="${escHtml(t)}" ${t === filters.tag ? 'selected' : ''}>${escHtml(t)} (${c})</option>`).join('')}</select>
+      <select id="sort" aria-label="${T.sort}">${['az', 'recent'].map(k => `<option value="${k}" ${k === filters.sort ? 'selected' : ''}>${T[k]}</option>`).join('')}</select>
+      <button class="btn small toggle" data-act="fav-filter" aria-pressed="${filters.fav}">${T.favorites}</button></div>
+  </header><ul class="wall" id="wall"></ul>`;
+}
+function reminder(all) {
+  const last = Number(store.get(LAST_BACKUP)) || 0;
+  const changes = last ? [...recipes.values()].filter(r => r.updatedAt > last).length : all.length;
+  return changes ? `<a class="reminder" href="#/copia">${last ? LANG.list.pending(changes) : LANG.list.noBackup}</a>` : '';
+}
+function drawWall() {
+  const found = queryRecipes(live(), filters);
+  $('#count').textContent = LANG.list.count(found.length);
+  $('#wall').innerHTML = found.map(r => {
+    const cover = coverOf(r);
+    return `<li><a href="#/r/${r.id}"><div class="sq" style="${tileStyle(r.name, r.type)}">${cover ? photoTag(cover) : ''}</div>
+      <b>${escHtml(r.name)}</b><span>${[fmtMin(totalTime(r)), r.emoji].filter(Boolean).map(escHtml).join(' ')}</span></a></li>`;
+  }).join('') || `<li class="empty"><p>${LANG.list.none}</p><button class="btn" data-act="clear">${LANG.list.clear}</button></li>`;
+  loadPhotos($('#wall'));
+}
+
+// ── Recipe ───────────────────────────────────────────────────────────────────
+const amountOf = r => amounts.get(r.id) ?? (r.servings || 1);
+const factorOf = r => amountOf(r) / (r.servings || 1);
+
+function ingredientList(r) {
+  const factor = factorOf(r), done = checked.get(r.id) || new Set();
+  return `<ul class="ing">${r.ingredients.map((text, i) => {
+    const q = scaleIngredient(text, factor), on = done.has(i);
+    return `<li><button data-act="check" data-id="${r.id}" data-k="${i}" aria-pressed="${on}"><i style="${on ? tileStyle(text) : ''}"></i>
+      <span>${escHtml(q.before)}${q.qty ? `<strong>${escHtml(q.qty)}</strong>` : ''}${escHtml(q.after)}${q.check ? ' <em>*</em>' : ''}</span></button></li>`;
+  }).join('')}</ul>`;
+}
+const linkify = text => /^https?:\/\/\S+$/.test(text) ? `<a href="${escHtml(text)}" target="_blank" rel="noopener noreferrer">${escHtml(text)}</a>` : escHtml(text);
+
+function recipeView(r) {
+  const T = LANG.recipe, cover = coverOf(r), n = amountOf(r), factor = factorOf(r);
+  const others = r.photos.filter(p => p.id !== cover);
+  const meta = [LANG.typeOne[r.type], r.prep && r.cook ? `${T.prep(fmtMin(r.prep))} + ${T.cook(fmtMin(r.cook))}` : fmtMin(totalTime(r)), ...tagsOf(r)];
+  const check = r.ingredients.some(t => scaleIngredient(t, factor).check);
+  return `<nav class="bar"><button data-act="back">${LANG.back}</button><span class="push"></span>
+      <button data-act="favorite" aria-pressed="${r.favorite}">${r.favorite ? '★' : '☆'} ${T.favorite}</button><a href="#/edita/${r.id}">${T.edit}</a></nav>
+    <div class="hero ${cover ? '' : 'tiled'}" style="${cover ? '' : tileStyle(r.name, r.type)}">${cover ? `<button data-act="photo" data-photo-id="${cover}" aria-label="${T.photo}">${photoTag(cover, r.name)}</button>` : ''}</div>
+    <div class="frieze" style="${tileStyle('sanefa')}"></div>
+    <article class="page recipe"><header><h1>${escHtml(r.name)}</h1><p class="meta">${meta.filter(Boolean).map(escHtml).join(' · ')}</p>
+      <div class="stars" role="group" aria-label="${T.rating}">${[1, 2, 3, 4, 5].map(i => `<button data-act="rate" data-k="${i}" aria-pressed="${i <= r.rating}" aria-label="${T.stars(i)}">${i <= r.rating ? '★' : '☆'}</button>`).join('')}</div></header>
+    <section class="col"><div class="serv"><h2>${T.ingredients}</h2><div class="stepper">
+        <button data-act="less" aria-label="${T.less}" ${n <= (r.servings ? 1 : 0.5) ? 'disabled' : ''}>−</button><output>${r.servings ? T.people(n) : T.times(n)}</output><button data-act="more" aria-label="${T.more}" ${n >= 100 ? 'disabled' : ''}>+</button></div></div>
+      ${r.servings ? '' : `<small>${T.noServings}</small>`}
+      ${ingredientList(r)}
+      ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}
+      ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/1">${T.start}</a>` : ''}</section>
+    <section class="col"><h2>${T.steps}</h2><ol class="steps">${r.steps.map(s => `<li><p>${escHtml(s.text)}</p>${s.photo ? `<button class="thumb wide" data-act="photo" data-photo-id="${s.photo}" aria-label="${T.photo}">${photoTag(s.photo)}</button>` : ''}</li>`).join('')}</ol>
+      ${others.length ? `<div class="gallery">${others.map(p => `<button class="thumb" data-act="photo" data-photo-id="${p.id}" aria-label="${T.photo}">${photoTag(p.id, LANG.photoKinds[p.kind])}</button>`).join('')}</div>` : ''}
+      ${r.notes ? `<h2>${T.notes}</h2><p class="notes">${escHtml(r.notes)}</p>` : ''}
+      ${r.source ? `<h2>${T.source}</h2><p class="notes">${linkify(r.source)}</p>` : ''}
+      <div class="row"><a class="btn small" href="#/nova/${r.id}">${T.duplicate}</a><button class="btn small" data-act="remove">${T.remove}</button></div></section>
+    </article>`;
+}
+
+// ── Cooking ──────────────────────────────────────────────────────────────────
+function cookView(r, i) {
+  const T = LANG.cook, s = r.steps[i], total = r.steps.length, len = s.text.length;
+  const size = len < 75 ? 38 : len < 150 ? 31 : 26;
+  return `<div class="cook"><nav class="bar"><button data-act="cook-exit">${T.exit}</button><span class="push"></span><button data-act="cook-ingredients">${T.ingredients}</button></nav>
+    <div class="prog" aria-hidden="true">${r.steps.map((x, k) => `<i class="${k === i ? 'now' : ''}" style="${k < i ? tileStyle(r.name, r.type) : ''}"></i>`).join('')}</div>
+    <div class="say"><small>${T.step(i + 1, total)}</small>${s.photo ? `<div class="step-photo">${photoTag(s.photo)}</div>` : ''}<p style="--fs:${size}px">${escHtml(s.text)}</p>
+      <div class="row">${findDurations(s.text).map(secs => {
+        const key = `${r.id}/${i}/${secs}`, text = timerText(key);
+        return `<button class="timer" data-act="timer" data-key="${key}" data-secs="${secs}">${text ? `<span data-clock="${key}">${text}</span>` : T.count(secs < 60 ? `${secs} s` : fmtMin(secs / 60))}</button>`;
+      }).join('')}</div></div>
+    <div class="nav"><button data-act="cook-go" data-k="${i}" ${i ? '' : 'disabled'}>${LANG.back}</button><button data-act="${i < total - 1 ? 'cook-go' : 'cook-exit'}" data-k="${i + 2}">${i < total - 1 ? T.next : T.finish}</button></div></div>`;
+}
+let wakeLock;
+async function keepAwake(on) {
+  if (!on) { wakeLock?.release(); wakeLock = null; return; }
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (route.view === 'cuina') wakeLock = lock; else lock?.release();
+  } catch { /* low battery: the phone decides */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && route.view === 'cuina') keepAwake(true); });
+
+// ── Backup ───────────────────────────────────────────────────────────────────
+function backupView() {
+  const T = LANG.backup, last = Number(store.get(LAST_BACKUP));
+  return `<nav class="bar"><button data-act="back">${LANG.back}</button></nav><div class="page narrow"><h1>${T.title}</h1><p>${T.intro}</p>
+    <section class="panel"><h2>${T.exportTitle}</h2><p>${T.exportText} ${last ? T.last(new Date(last).toLocaleString('ca', { dateStyle: 'long', timeStyle: 'short' })) : T.never}</p>
+      <button class="btn main" data-act="export" ${live().length ? '' : 'disabled'}>${T.export}</button></section>
+    <section class="panel"><h2>${T.importTitle}</h2><p>${T.importText}</p>
+      <label class="btn">${T.import}<input type="file" id="import" accept=".zip,.json,application/zip,application/json"></label>
+      <p role="status">${escHtml(importNote)}</p>
+      ${buried.length ? `<p>${T.buried(buried.length)}</p><button class="btn small" data-act="restore">${T.restore}</button>` : ''}</section></div>`;
+}
+async function exportBackup(button) {
+  const T = LANG.backup, startedAt = Date.now();
+  button.disabled = true; button.textContent = T.working;
+  try {
+    const { blob, missing } = await buildBackup([...recipes.values()], getPhoto);
+    const d = new Date(), pad = x => String(x).padStart(2, '0');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `la-meua-cuina-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    store.set(LAST_BACKUP, startedAt);
+    toast(missing ? T.missing(missing) : T.exported);
+  } catch (err) { console.error(err); toast(T.exportFailed); }
+  if (route.view === 'copia') render();
+}
+async function importBackup(file) {
+  const T = LANG.backup;
+  let data;
+  importNote = T.working; buried = []; render();
+  try { data = await readBackup(file); } catch (err) { console.error(err); importNote = T.importFailed; render(); return; }
+  const m = mergeRecipes(recipes, data.recipes);
+  const ok = await saveAll(m.write, data.photos);
+  importNote = ok ? `${T.result(m)}.${data.invalid ? ' ' + T.invalid(data.invalid) : ''}` : LANG.saveFailed;
+  buried = ok ? m.buried : [];
+  if (route.view === 'copia') render();
+}
+
+// ── Navigation ───────────────────────────────────────────────────────────────
+const go = hash => { location.hash = hash; };
+const replace = hash => { history.replaceState(null, '', hash); navigate(); };
+const back = () => { if (history.state?.inside) history.back(); else replace('#/'); };
+
+function parseRoute() {
+  const [view = '', id, step] = location.hash.replace(/^#\//, '').split('/');
+  return { view, id, step: Number(step) || 1 };
+}
+let shownHash = null;
+function navigate() {
+  if (isDirty() && location.hash !== shownHash) {
+    if (!confirm(LANG.form.discard)) { history.pushState({ inside: true }, '', shownHash); return; }
+  }
+  if (route.view === '' && shownHash !== null) listScroll = scrollY;
+  // Marks pages reached from inside the app, so "back" never leaves it
+  if (shownHash !== null && !history.state) history.replaceState({ inside: true }, '');
+  closeForm();
+  $('#dialog').close();
+  shownHash = location.hash;
+  route = parseRoute();
+  if (route.view !== 'copia') { importNote = ''; buried = []; }
+  render();
+  scrollTo(0, route.view === '' ? listScroll : 0);
+}
+function render() {
+  const r = recipes.get(route.id), found = r && !r.deleted;
+  keepAwake(route.view === 'cuina');
+  document.title = found ? `${r.name} · ${LANG.app}` : LANG.app;
+  if (route.view === 'copia') app.innerHTML = backupView();
+  else if (route.view === 'nova') openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm);
+  else if (route.view === 'edita' && found) openForm(app, r, false, saveForm);
+  else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, Math.min(Math.max(route.step, 1), r.steps.length) - 1);
+  else if (route.view === 'r' && found) app.innerHTML = recipeView(r);
+  else {
+    if (route.view) { toast(LANG.notFound); history.replaceState(null, '', '#/'); shownHash = location.hash; route = parseRoute(); }
+    app.innerHTML = listView();
+    if ($('#wall')) drawWall();
+  }
+  loadPhotos(app);
+}
+// Draws again without losing the focused button
+function refresh() {
+  const { act, k } = document.activeElement?.dataset || {};
+  render();
+  if (act) $(`[data-act="${act}"]${k ? `[data-k="${k}"]` : ''}`)?.focus({ preventScroll: true });
+}
+async function saveForm(recipe, photos) {
+  const isNew = route.view === 'nova';
+  if (!await saveAll([recipe], photos)) return false;
+  toast(LANG.form.saved);
+  closeForm();
+  if (isNew) replace(`#/r/${recipe.id}`); else back();
+  return true;
+}
+
+// ── Events ───────────────────────────────────────────────────────────────────
+const actions = {
+  back,
+  close: () => $('#dialog').close(),
+  type: b => { filters.type = filters.type === b.dataset.k ? '' : b.dataset.k; refresh(); },
+  'fav-filter': () => { filters.fav = !filters.fav; refresh(); },
+  clear: () => { filters = { q: '', type: '', tag: '', fav: false, sort: filters.sort }; render(); },
+  check: b => {
+    const { id, k } = b.dataset, set = checked.get(id) || new Set(), i = Number(k), on = !set.has(i);
+    if (on) set.add(i); else set.delete(i);
+    checked.set(id, set);
+    b.setAttribute('aria-pressed', on);
+    $('i', b).outerHTML = `<i style="${on ? tileStyle(recipes.get(id).ingredients[i]) : ''}"></i>`;
+  },
+  less: () => changeAmount(-1),
+  more: () => changeAmount(1),
+  favorite: async () => { const r = recipes.get(route.id); if (await saveAll([touch({ ...r, favorite: !r.favorite })])) refresh(); },
+  rate: async b => {
+    const r = recipes.get(route.id), k = Number(b.dataset.k);
+    if (await saveAll([touch({ ...r, rating: r.rating === k ? 0 : k })])) refresh();
+  },
+  photo: b => showDialog(photoTag(b.dataset.photoId)),
+  remove: async () => {
+    const r = recipes.get(route.id);
+    if (!await saveAll([touch({ id: r.id, deleted: true })])) return;
+    back();
+    toast(LANG.recipe.removed(r.name), LANG.undo, async () => { if (await saveAll([touch(r)]) && route.view === '') render(); });
+  },
+  // Steps replace each other in the history, so "back" returns to the recipe
+  'cook-go': b => {
+    const forward = Number(b.dataset.k) > route.step;
+    history.replaceState(history.state, '', `#/cuina/${route.id}/${b.dataset.k}`);
+    shownHash = location.hash; route = parseRoute(); render(); scrollTo(0, 0);
+    $(`.nav button:${forward ? 'last' : 'first'}-child`).focus({ preventScroll: true });
+  },
+  'cook-exit': () => { if (history.state?.inside) history.back(); else replace(`#/r/${route.id}`); },
+  'cook-ingredients': () => showDialog(`<h2>${LANG.cook.ingredients}</h2>${ingredientList(recipes.get(route.id))}`),
+  timer: b => { toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(route.id).name, route.step), Number(b.dataset.secs)); refresh(); },
+  'stop-timer': b => { stopTimer(b.dataset.key); if (route.view === 'cuina') render(); },
+  export: exportBackup,
+  restore: async () => {
+    const count = buried.length;
+    if (!await saveAll(buried.map(touch))) return;
+    buried = []; importNote = `${LANG.backup.result({ added: count })}.`; render();
+  }
+};
+function changeAmount(dir) {
+  const r = recipes.get(route.id), step = r.servings ? 1 : 0.5;
+  amounts.set(r.id, Math.max(step, amountOf(r) + dir * step));
+  refresh();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b && !b.disabled) actions[b.dataset.act]?.(b);
+  else if (e.target.id === 'dialog') e.target.close();
+});
+document.addEventListener('input', e => { if (e.target.id === 'q') { filters.q = e.target.value; drawWall(); } });
+document.addEventListener('change', e => {
+  if (e.target.id === 'tag' || e.target.id === 'sort') { filters[e.target.id] = e.target.value; drawWall(); }
+  if (e.target.id === 'import' && e.target.files[0]) importBackup(e.target.files[0]);
+});
+document.addEventListener('keydown', e => {
+  if (route.view !== 'cuina' || $('#dialog').open) return;
+  if (e.key === 'ArrowRight') $('.nav button:last-child[data-act="cook-go"]')?.click();
+  if (e.key === 'ArrowLeft') $('.nav button:first-child')?.click();
+});
+addEventListener('popstate', navigate);
+addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
+
+// ── Start ────────────────────────────────────────────────────────────────────
+history.scrollRestoration = 'manual';
+try {
+  await openDb();
+  await cleanPhotos();
+  recipes = new Map((await allRecipes()).map(r => [r.id, r]));
+  navigate();
+} catch (err) {
+  console.error(err);
+  app.innerHTML = `<p class="page narrow">${LANG.startFailed}</p>`;
+}
+navigator.serviceWorker?.register('sw.js').catch(console.error);
