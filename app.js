@@ -91,6 +91,7 @@ const factorOf = r => amountOf(r) / (r.servings || 1);
 function ingredientList(r) {
   const factor = factorOf(r), done = checked.get(r.id) || new Set();
   return `<ul class="ing">${r.ingredients.map((text, i) => {
+    if (text.endsWith(':')) return `<li class="sub">${escHtml(text.slice(0, -1))}</li>`;
     const q = scaleIngredient(text, factor), on = done.has(i);
     return `<li><button data-act="check" data-id="${r.id}" data-k="${i}" aria-pressed="${on}"><i style="${on ? tileStyle(text) : ''}"></i>
       <span>${escHtml(q.before)}${q.qty ? `<strong>${escHtml(q.qty)}</strong>` : ''}${escHtml(q.after)}${q.check ? ' <em>*</em>' : ''}</span></button></li>`;

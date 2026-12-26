@@ -1,6 +1,7 @@
 // Form to add and edit recipes
 
 import { LANG } from './lang.js';
+import { parseRecipe } from './parse.js';
 import { compressPhoto } from './photo.js';
 import { PHOTO_KINDS, TYPES, cleanEmoji, cleanLine, minutes, newId, parseTags, photoIds, splitLines } from './recipe.js';
 import { $, escHtml, loadPhotos, photoTag, setPhotoUrl, toast } from './ui.js';
@@ -18,10 +19,12 @@ export function openForm(el, recipe, isNew, save) {
     id: newId(), name: '', type: 'primeres', prep: null, cook: null, servings: null, ingredients: [], steps: [],
     tags: [], emoji: '', photos: [], notes: '', source: '', favorite: false, rating: 0, createdAt: 0, updatedAt: 0
   };
+  draw(isNew, isNew && !recipe);
+}
+function draw(isNew, canPaste) {
   if (!draft.steps.length) draft.steps.push({ text: '', photo: null });
-  root.innerHTML = view(isNew);
+  root.innerHTML = view(isNew, canPaste);
   drawSteps(); drawPhotos();
-  if (isNew) $('#f-name').focus();
 }
 
 const field = (id, label, control, hint) =>
@@ -30,9 +33,11 @@ const input = (id, value, attrs = '') => `<input id="f-${id}" value="${escHtml(v
 const pickers = (act, extra = '') => `<label class="btn small camera">${T.camera}<input type="file" accept="image/*" capture="environment" data-pick="${act}" ${extra}></label>
   <label class="btn small">${T.file}<input type="file" accept="image/*" ${act === 'recipe' ? 'multiple' : ''} data-pick="${act}" ${extra}></label>`;
 
-function view(isNew) {
+function view(isNew, canPaste) {
   return `<form id="form" class="page narrow" novalidate>
     <h1>${isNew ? T.add : T.edit}</h1>
+    ${canPaste ? `${field('paste', T.paste, '<textarea id="f-paste" rows="3" aria-describedby="h-paste"></textarea>', T.pasteHint)}
+    <button type="button" class="btn" data-form="fill">${T.fill}</button>` : ''}
     ${field('name', T.name, input('name', draft.name, 'required'))}
     ${field('type', T.type, `<select id="f-type">${TYPES.map(k => `<option value="${k}" ${k === draft.type ? 'selected' : ''}>${LANG.typeOne[k]}</option>`).join('')}</select>`)}
     <div class="trio">
@@ -112,18 +117,41 @@ async function changeKind(select) {
   });
 }
 
-async function submit() {
-  if (busy) return;
-  const value = id => $(`#f-${id}`).value, name = cleanLine(value('name'));
-  if (!name) { toast(T.needName); $('#f-name').focus(); return; }
-  const now = Date.now(), servings = minutes(value('servings'));
-  const recipe = {
-    ...draft, name, type: value('type'), prep: minutes(value('prep')), cook: minutes(value('cook')),
+// The recipe as it is written in the form now
+function readForm() {
+  const value = id => $(`#f-${id}`).value, servings = minutes(value('servings'));
+  return {
+    ...draft, name: cleanLine(value('name')), type: value('type'), prep: minutes(value('prep')), cook: minutes(value('cook')),
     servings: servings && Math.min(servings, 100), ingredients: splitLines(value('ingredients')),
     steps: draft.steps.map(s => ({ text: cleanLine(s.text), photo: s.photo })).filter(s => s.text || s.photo),
-    tags: parseTags(value('tags')), emoji: cleanEmoji(value('emoji')), notes: value('notes').trim(), source: cleanLine(value('source')),
-    createdAt: draft.createdAt || now, updatedAt: now
+    tags: parseTags(value('tags')), emoji: cleanEmoji(value('emoji')), notes: value('notes').trim(), source: cleanLine(value('source'))
   };
+}
+// Fills the form from the pasted text. Fields the text does not mention stay as they were.
+function fill() {
+  const text = $('#f-paste').value;
+  if (!text.trim() || busy) return;
+  const found = parseRecipe(text), before = readForm();
+  if (!found.ingredients.length && !found.steps.length) { toast(T.fillNothing); return; }
+  const given = Object.entries(found).filter(([, v]) => Array.isArray(v) ? v.length : v);
+  const show = recipe => {
+    draft = recipe;
+    draw(true, true);
+    $('#f-paste').value = text;
+  };
+  show({ ...before, ...Object.fromEntries(given), steps: found.steps.length ? found.steps.map(s => ({ text: s, photo: null })) : before.steps });
+  dirty = true;
+  $('#f-name').scrollIntoView({ block: 'center' });
+  if (!found.name) $('#f-name').focus({ preventScroll: true });
+  const mine = draft;
+  toast(found.ingredients.length && found.steps.length ? T.filled(found.ingredients.length, found.steps.length) : T.fillPartial,
+    LANG.undo, () => { if (draft === mine) show(before); });
+}
+
+async function submit() {
+  if (busy) return;
+  const now = Date.now(), recipe = { ...readForm(), createdAt: draft.createdAt || now, updatedAt: now };
+  if (!recipe.name) { toast(T.needName); $('#f-name').focus(); return; }
   const used = new Set(photoIds(recipe));
   await working(async () => {
     const ok = await onSave(recipe, [...pending].filter(([id]) => used.has(id)).map(([id, p]) => ({ id, blob: p.blob })));
@@ -158,6 +186,7 @@ document.addEventListener('paste', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-form]');
   if (!b || !draft) return;
+  if (b.dataset.form === 'fill') { fill(); return; }
   const i = Number(b.dataset.i), steps = draft.steps;
   dirty = true;
   if (b.dataset.form === 'add-step') drawSteps(steps.push({ text: '', photo: null }) - 1);

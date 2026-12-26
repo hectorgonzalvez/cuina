@@ -80,6 +80,12 @@ export const LANG = {
   form: {
     add: 'Nova recepta',
     edit: 'Edita la recepta',
+    paste: 'Enganxa una recepta',
+    pasteHint: 'Copia el text d\'una web, un missatge o un document i enganxa\'l ací sencer.',
+    fill: 'Ompli el formulari',
+    filled: (ingredients, steps) => `${n(ingredients, 'ingredient', 'ingredients')} i ${n(steps, 'pas', 'passos')}. Revisa-ho abans de guardar.`,
+    fillPartial: 'No s\'ha reconegut tot. El que falta pot estar en les notes: revisa-ho abans de guardar.',
+    fillNothing: 'No s\'ha reconegut cap recepta en este text.',
     name: 'Nom',
     type: 'Tipus de plat',
     prep: 'Preparació (min)',
@@ -89,7 +95,7 @@ export const LANG = {
     ingredientsHint: 'Un en cada línia',
     ingredientsExample: '400 g de cigrons\n2 grans d\'all\nsal',
     steps: 'Passos',
-    stepsHint: 'Si apegues un text de diverses línies, cada línia serà un pas.',
+    stepsHint: 'Si enganxes un text de diverses línies, cada línia serà un pas.',
     step: i => `Pas ${i}`,
     addStep: 'Afig un pas',
     removeStep: i => `Lleva el pas ${i}`,
@@ -121,7 +127,7 @@ export const LANG = {
     how: [
       ['Crea una clau en GitHub', '. L\'enllaç ja deixa emplenats el nom i els permisos.'],
       ['', 'En «Repository access», tria «Only select repositories» i marca «cuina-dades».'],
-      ['', 'Prem «Generate token», copia la clau i apega-la ací.']
+      ['', 'Prem «Generate token», copia la clau i enganxa-la ací.']
     ],
     keyName: phone => `La Meua Cuina (${phone ? 'mòbil' : 'ordinador'})`,
     key: 'Clau',

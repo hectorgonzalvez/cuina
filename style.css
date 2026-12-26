@@ -72,6 +72,7 @@ button:disabled{opacity:.4;cursor:default}
 .stepper button{width:44px;height:44px;border:1.5px solid var(--blue);color:var(--blue);font-size:22px;line-height:1}
 .stepper output{min-width:86px;text-align:center}
 .ing{display:grid;gap:3px;margin-inline:-8px}
+.ing .sub{padding:14px 8px 4px;font-weight:700}
 .ing button{width:100%;min-height:52px;padding:7px 10px 7px 8px;display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;align-items:center;text-align:left}
 .ing i{width:36px;height:36px;border:1.5px solid var(--line);background-color:#fff;background-size:100% 100%}
 .ing [aria-pressed=true]{background:var(--tint)}

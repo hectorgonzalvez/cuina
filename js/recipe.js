@@ -41,8 +41,8 @@ export const photoIds = r => [...r.photos.map(p => p.id), ...r.steps.map(s => s.
 // ── Quantities ───────────────────────────────────────────────────────────────
 const FRAC = { '¼': 1 / 4, '⅓': 1 / 3, '½': 1 / 2, '⅔': 2 / 3, '¾': 3 / 4 };
 const F = '[¼⅓½⅔¾]';
-const NUM = `(?:\\d+\\s*(?:i\\s+)?${F}|\\d+\\s+(?:i\\s+)?\\d\\/\\d|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|${F})`;
-const UNIT = '(?:kg|grams?|gr?|ml|cl|dl|litres?|l|cullerad(?:a|es)|cullerad?et(?:a|es)|tass(?:a|es)|gots?)';
+export const NUM = `(?:\\d+\\s*(?:i\\s+)?${F}|\\d+\\s+(?:i\\s+)?\\d\\/\\d|\\d+\\/\\d+|\\d+(?:[.,]\\d+)?|${F})`;
+export const UNIT = '(?:kg|grams?|gr?|ml|cl|dl|litres?|l|cullerad(?:a|es)|cullerad?et(?:a|es)|tass(?:a|es)|gots?)';
 const QTY = new RegExp(`(${NUM})(?:(\\s*(?:-|–|a|o)\\s*)(${NUM}))?(?![\\d%])(\\s*${UNIT}(?!\\p{L}))?`, 'u');
 const HALF_WORD = /^mi(tja|g)\b/i;
 
@@ -84,7 +84,7 @@ export function scaleIngredient(text, factor = 1) {
 // Durations named in a step, in seconds. A range ("8-10 minuts") gives its upper end.
 export function findDurations(text) {
   const out = [];
-  const re = /(\d+)(?:\s*(?:-|–|a|o)\s*(\d+))?\s*(minuts?|min|hores|hora|h|segons?)(?!\p{L})|(mitja hora)/giu;
+  const re = /(\d+)(?:\s*(?:-|–|a|o)\s*(\d+))?\s*(minuts?|minutos?|min|hores|horas?|h|segons?|segundos?)(?!\p{L})|(mitja hora|media hora)/giu;
   for (const m of text.matchAll(re)) {
     const unit = m[4] ? 1800 : /^h/i.test(m[3]) ? 3600 : /^m/i.test(m[3]) ? 60 : 1;
     const secs = m[4] ? unit : Number(m[2] || m[1]) * unit;
