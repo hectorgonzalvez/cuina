@@ -62,7 +62,7 @@ test('backup round trip keeps recipes and photos', async () => {
   const r = { ...normalizeRecipe(legacy()), photos: [{ id: 'p1', kind: 'plat' }], steps: [{ text: 'Bull', photo: 'p2' }] };
   const gone = { id: 'z', deleted: true, updatedAt: 3 };
   const blobs = { p1: new Blob(['foto'], { type: 'image/webp' }), p2: new Blob(['pas'], { type: 'image/jpeg' }) };
-  const { blob } = await buildBackup([r, gone], async id => blobs[id]);
+  const { blob } = await buildBackup([r, gone], [], async id => blobs[id]);
   const back = await readBackup(blob);
   assert.deepEqual(back.recipes, [r, gone]);
   assert.deepEqual(await Promise.all(back.photos.map(async p => [p.id, p.blob.type, await p.blob.text()])),

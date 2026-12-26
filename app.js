@@ -2,10 +2,16 @@
 
 import { buildBackup, readBackup } from './js/backup.js';
 import { allRecipes, cleanPhotos, getPhoto, openDb, photoKeys, save } from './js/db.js';
+import { createDesk, hasPhotosWaiting, withoutPhoto } from './js/desk.js';
 import { closeForm, isDirty, openForm } from './js/form.js';
 import { LANG } from './js/lang.js';
+import { cleanMenu, lastCooked } from './js/menu.js';
+import { pickerActions } from './js/picker.js';
+import { ago, createPlanner } from './js/planner.js';
 import { TYPES, coverOf, findDurations, fmtMin, mergeRecipes, newId, queryRecipes, scaleIngredient, tagsOf, totalTime } from './js/recipe.js';
 import { REPO, SyncError, isKey, sync } from './js/sync.js';
+import { SECTIONS } from './js/sections.js';
+import { readShared } from './js/share.js';
 import { cleanItems, deleteItem, editItem, groupItems, isBuyable, mergeItems, newItem, scaledText } from './js/shopping.js';
 import { TYPE_COLOR, tileStyle } from './js/tile.js';
 import { stopTimer, timerText, toggleTimer } from './js/timers.js';
@@ -13,7 +19,8 @@ import { $, escHtml, loadPhotos, photoTag, showDialog, toast } from './js/ui.js'
 
 const LAST_BACKUP = 'cuina-last-backup';
 const SYNC_KEY = 'cuina-sync-key', SYNC_SEEN = 'cuina-sync-seen', SYNC_AT = 'cuina-sync-at';
-const SHOPPING = 'cuina-compra';
+// Lists kept in this device, with what cleans them when they are read
+const LISTS = { shopping: ['cuina-compra', cleanItems], menu: ['cuina-menu', cleanMenu] };
 const app = $('#app');
 
 let recipes = new Map();   // id → recipe, deleted ones included
@@ -22,6 +29,8 @@ let listScroll = 0;
 let route = { view: '' };
 let buried = [];           // recipes from a backup that are deleted here
 let importNote = '';
+let asking = '';           // recipe just cooked, to ask how it went
+let shared = null;         // text sent from another app, for a new recipe
 let choosing = new Set();  // ingredient positions to add to the shopping list
 const checked = new Map(); // recipe id → Set of ingredient positions
 const amounts = new Map(); // recipe id → servings, or multiplier if servings are unknown
@@ -51,6 +60,33 @@ async function saveAll(list, photos, fromSync = false) {
 }
 const touch = r => ({ ...r, updatedAt: Date.now() });
 
+// Read every time, because another tab may have changed them
+function readList(name) {
+  const [key, clean] = LISTS[name];
+  try { return clean(JSON.parse(store.get(key) || '[]')); } catch { return []; }
+}
+function saveList(name, items) {
+  try { localStorage.setItem(LISTS[name][0], JSON.stringify(items)); return true; } catch (err) { console.error(err); toast(LANG.saveFailed); return false; }
+}
+function changeList(name, changed) {
+  if (!changed.length) return true;
+  if (!saveList(name, mergeItems(readList(name), changed))) return false;
+  navigator.storage?.persist?.();
+  syncSoon(2000);
+  return true;
+}
+addEventListener('storage', e => { if (Object.values(LISTS).some(([key]) => key === e.key)) showNews(); });
+
+const getLive = id => { const r = recipes.get(id); return r && !r.deleted ? r : null; };
+const menu = () => readList('menu').filter(e => !e.deleted);
+const desk = createDesk({ live, get: getLive, saveAll });
+const planner = createPlanner({
+  live, get: getLive, menu, groupHtml, go: hash => go(hash),
+  change: entries => { const ok = changeList('menu', entries); if (['menu', 'r'].includes(route.view)) refresh(); return ok; },
+  buy: items => changeShopping(items),
+  open: e => { const r = getLive(e.recipeId); if (!e.cooked) amounts.set(r.id, Math.round((r.servings || 1) * e.factor * 100) / 100); go(`#/r/${r.id}`); }
+});
+
 // ── List ─────────────────────────────────────────────────────────────────────
 function listView() {
   const all = live(), T = LANG.list;
@@ -61,12 +97,12 @@ function listView() {
   all.flatMap(tagsOf).forEach(t => tags.set(t, (tags.get(t) || 0) + 1));
   if (!tags.has(filters.tag)) filters.tag = '';
   return `<header class="top"><div class="head"><div><h1>${LANG.app}</h1><small id="count"></small></div>
-      <a class="btn small" href="#/compra">${T.shopping(toBuy())}</a><a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
+      <a class="btn small" href="#/menu">${T.menu}</a><a class="btn small" href="#/compra">${T.shopping(toBuy())}</a><a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
     ${reminder(all)}
     <input class="search" id="q" type="search" value="${escHtml(filters.q)}" placeholder="${T.search}" aria-label="${T.search}" autocomplete="off">
     <div class="types">${TYPES.map(k => `<button data-act="type" data-k="${k}" aria-pressed="${filters.type === k}" style="--c:${TYPE_COLOR[k]}">${LANG.types[k]}</button>`).join('')}</div>
     <div class="row"><select id="tag" aria-label="${T.tag}"><option value="">${T.allTags}</option>${[...tags].sort((a, b) => a[0].localeCompare(b[0], 'ca')).map(([t, c]) => `<option value="${escHtml(t)}" ${t === filters.tag ? 'selected' : ''}>${escHtml(t)} (${c})</option>`).join('')}</select>
-      <select id="sort" aria-label="${T.sort}">${['az', 'recent'].map(k => `<option value="${k}" ${k === filters.sort ? 'selected' : ''}>${T[k]}</option>`).join('')}</select>
+      <select id="sort" aria-label="${T.sort}">${['az', 'recent', 'forgotten'].map(k => `<option value="${k}" ${k === filters.sort ? 'selected' : ''}>${T[k]}</option>`).join('')}</select>
       <button class="btn small toggle" data-act="fav-filter" aria-pressed="${filters.fav}">${T.favorites}</button></div>
   </header><ul class="wall" id="wall"></ul>`;
 }
@@ -77,12 +113,13 @@ function reminder(all) {
   return changes ? `<a class="reminder" href="#/copia">${last ? LANG.list.pending(changes) : LANG.list.noBackup}</a>` : '';
 }
 function drawWall() {
-  const found = queryRecipes(live(), filters);
+  const cooked = lastCooked(menu()), found = queryRecipes(live(), filters, cooked);
+  const when = r => filters.sort === 'forgotten' && cooked.has(r.id) ? ago(cooked.get(r.id)) : '';
   $('#count').textContent = LANG.list.count(found.length);
   $('#wall').innerHTML = found.map(r => {
     const cover = coverOf(r);
     return `<li><a href="#/r/${r.id}"><div class="sq" style="${tileStyle(r.name, r.type)}">${cover ? photoTag(cover) : ''}</div>
-      <b>${escHtml(r.name)}</b><span>${[fmtMin(totalTime(r)), r.emoji].filter(Boolean).map(escHtml).join(' ')}</span></a></li>`;
+      <b>${escHtml(r.name)}</b><span>${[when(r), fmtMin(totalTime(r)), r.emoji].filter(Boolean).map(escHtml).join(' ')}</span></a></li>`;
   }).join('') || `<li class="empty"><p>${LANG.list.none}</p><button class="btn" data-act="clear">${LANG.list.clear}</button></li>`;
   loadPhotos($('#wall'));
 }
@@ -118,28 +155,20 @@ function recipeView(r) {
       ${r.servings ? '' : `<small>${T.noServings}</small>`}
       ${ingredientList(r)}
       ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}
-      ${r.ingredients.some(isBuyable) ? `<button class="btn" data-act="choose-open">${T.buy}</button>` : ''}
+      <div class="row pair">${r.ingredients.some(isBuyable) ? `<button class="btn" data-act="choose-open">${T.buy}</button>` : ''}<button class="btn" data-act="plan-open">${T.plan}</button></div>
       ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/1">${T.start}</a>` : ''}</section>
     <section class="col"><h2>${T.steps}</h2><ol class="steps">${r.steps.map(s => `<li><p>${escHtml(s.text)}</p>${s.photo ? `<button class="thumb wide" data-act="photo" data-photo-id="${s.photo}" aria-label="${T.photo}">${photoTag(s.photo)}</button>` : ''}</li>`).join('')}</ol>
       ${others.length ? `<div class="gallery">${others.map(p => `<button class="thumb" data-act="photo" data-photo-id="${p.id}" aria-label="${T.photo}">${photoTag(p.id, LANG.photoKinds[p.kind])}</button>`).join('')}</div>` : ''}
       ${r.notes ? `<h2>${T.notes}</h2><p class="notes">${escHtml(r.notes)}</p>` : ''}
       ${r.source ? `<h2>${T.source}</h2><p class="notes">${linkify(r.source)}</p>` : ''}
-      <div class="row"><a class="btn small" href="#/nova/${r.id}">${T.duplicate}</a><button class="btn small" data-act="remove">${T.remove}</button></div></section>
+      ${planner.diary(r)}
+      <div class="row"><button class="btn small" data-act="cooked-open">${T.cooked}</button><a class="btn small" href="#/nova/${r.id}">${T.duplicate}</a><button class="btn small" data-act="remove">${T.remove}</button></div></section>
     </article>`;
 }
 
 // ── Shopping list ────────────────────────────────────────────────────────────
-// Read every time, because another tab may have changed it
-function shopping() {
-  try { return cleanItems(JSON.parse(store.get(SHOPPING) || '[]')); } catch { return []; }
-}
-function saveShopping(items) {
-  try { localStorage.setItem(SHOPPING, JSON.stringify(items)); return true; } catch (err) { console.error(err); toast(LANG.saveFailed); return false; }
-}
 function changeShopping(changed) {
-  if (!saveShopping(mergeItems(shopping(), changed))) return false;
-  navigator.storage?.persist?.();
-  syncSoon(2000);
+  if (!changeList('shopping', changed)) return false;
   if (route.view === 'compra') drawShopping();
   return true;
 }
@@ -148,7 +177,7 @@ function removeItems(items) {
   if (!changeShopping(gone)) return;
   toast(LANG.shopping.removed(items.length), LANG.undo, () => changeShopping(items.map((x, i) => editItem({ ...x, updatedAt: gone[i].updatedAt }, {}))));
 }
-const onList = () => shopping().filter(x => !x.deleted);
+const onList = () => readList('shopping').filter(x => !x.deleted);
 const toBuy = () => groupItems(onList()).filter(g => !g.done).length;
 
 function shoppingView() {
@@ -157,18 +186,21 @@ function shoppingView() {
     <form id="buy-form" class="add"><input id="buy" aria-label="${T.addLabel}" placeholder="${T.example}" autocomplete="off" enterkeyhint="done"><button class="btn main">${T.add}</button></form>
     <div id="shopping"></div></div>`;
 }
-function shoppingRow(g) {
+function groupHtml(g) {
   const [first] = g.items, many = g.items.length > 1, q = scaleIngredient(first.text);
   const text = many ? `${escHtml(g.name)}${g.total ? `: <strong>${escHtml(g.total)}</strong>` : ''}` : `${escHtml(q.before)}${q.qty ? `<strong>${escHtml(q.qty)}</strong>` : ''}${escHtml(q.after)}`;
   const detail = many ? g.items.map(x => x.recipe ? `${x.text} (${x.recipe})` : x.text).join(' · ') : first.recipe;
-  return `<li><button data-act="buy" data-k="${g.items.map(x => x.id).join(' ')}" aria-pressed="${g.done}"><i style="${g.done ? tileStyle(g.name) : ''}"></i>
-    <span>${text}${detail ? `<small>${escHtml(detail)}</small>` : ''}</span></button></li>`;
+  return `${text}${detail ? `<small>${escHtml(detail)}</small>` : ''}`;
 }
+const shoppingRow = g => `<li><button data-act="buy" data-k="${g.items.map(x => x.id).join(' ')}" aria-pressed="${g.done}"><i style="${g.done ? tileStyle(g.name) : ''}"></i><span>${groupHtml(g)}</span></button></li>`;
+// In the order of the shop
+const bySection = groups => SECTIONS.map(s => [s, groups.filter(g => g.section === s)]).filter(([, list]) => list.length)
+  .map(([s, list]) => `<li class="sub">${LANG.shopping.sections[s]}</li>${list.map(shoppingRow).join('')}`).join('');
 function drawShopping() {
   const T = LANG.shopping, items = onList(), groups = groupItems(items), left = groups.filter(g => !g.done), bought = groups.filter(g => g.done);
   const from = new Map(items.filter(x => x.recipeId).map(x => [x.recipeId, x.recipe]));
   $('#left').textContent = items.length ? T.left(left.length) : '';
-  $('#shopping').innerHTML = items.length ? `<ul class="ing">${left.map(shoppingRow).join('')}</ul>
+  $('#shopping').innerHTML = items.length ? `<ul class="ing">${bySection(left)}</ul>
     ${bought.length ? `<h2>${T.bought}</h2><ul class="ing">${bought.map(shoppingRow).join('')}</ul><button class="btn small" data-act="clear-bought">${T.clearBought}</button>` : ''}
     ${from.size ? `<h2>${T.recipes}</h2><ul class="from">${[...from].map(([id, name]) => `<li>${recipes.get(id)?.name ? `<a href="#/r/${id}">${escHtml(name)}</a>` : `<span>${escHtml(name)}</span>`}<button data-act="drop-recipe" data-k="${id}" aria-label="${escHtml(T.dropRecipe(name))}">×</button></li>`).join('')}</ul>` : ''}` : `<p>${T.empty}</p>`;
 }
@@ -187,7 +219,6 @@ document.addEventListener('submit', e => {
   if (items.length && changeShopping(items)) $('#buy').value = '';
   $('#buy').focus();
 });
-addEventListener('storage', e => { if (e.key === SHOPPING) showNews(); });
 
 // ── Cooking ──────────────────────────────────────────────────────────────────
 function cookView(r, i) {
@@ -200,7 +231,7 @@ function cookView(r, i) {
         const key = `${r.id}/${i}/${secs}`, text = timerText(key);
         return `<button class="timer" data-act="timer" data-key="${key}" data-secs="${secs}">${text ? `<span data-clock="${key}">${text}</span>` : T.count(secs < 60 ? `${secs} s` : fmtMin(secs / 60))}</button>`;
       }).join('')}</div></div>
-    <div class="nav"><button data-act="cook-go" data-k="${i}" ${i ? '' : 'disabled'}>${LANG.back}</button><button data-act="${i < total - 1 ? 'cook-go' : 'cook-exit'}" data-k="${i + 2}">${i < total - 1 ? T.next : T.finish}</button></div></div>`;
+    <div class="nav"><button data-act="cook-go" data-k="${i}" ${i ? '' : 'disabled'}>${LANG.back}</button><button data-act="${i < total - 1 ? 'cook-go' : 'cook-finish'}" data-k="${i + 2}">${i < total - 1 ? T.next : T.finish}</button></div></div>`;
 }
 let wakeLock;
 async function keepAwake(on) {
@@ -218,8 +249,8 @@ const SYNC_EVERY = 30000, SYNC_RETRY = 300000;
 let syncing = false, syncAgain = false, syncTimer, syncError = '', syncNote = '', syncStarted = 0;
 const device = {
   recipes: () => recipes,
-  shopping,
-  saveShopping: items => { if (!saveShopping(items)) throw new SyncError('storage'); showNews(); },
+  list: readList,
+  saveList: (name, items) => { if (!saveList(name, items)) throw new SyncError('storage'); showNews(); },
   photoKeys, getPhoto,
   saveRecipes: async list => { if (!await saveAll(list, [], true)) throw new SyncError('storage'); showNews(); },
   savePhoto: async photo => { if (!await saveAll([], [photo], true)) throw new SyncError('storage'); }
@@ -266,7 +297,7 @@ function setSyncNote(text) {
 }
 // Shows what has arrived, without disturbing whoever is cooking, writing or searching
 function showNews() {
-  if (['cuina', 'edita', 'nova'].includes(route.view)) return;
+  if (['cuina', 'edita', 'nova', 'fotos'].includes(route.view)) return;
   if (route.view === 'compra') drawShopping();
   else if (document.activeElement?.id === 'q') drawWall();
   else refresh();
@@ -301,6 +332,7 @@ document.addEventListener('submit', e => {
 function backupView() {
   const T = LANG.backup, last = Number(store.get(LAST_BACKUP));
   return `<nav class="bar"><button data-act="back">${LANG.back}</button></nav><div class="page narrow"><h1>${T.title}</h1><p>${T.intro}</p>
+    <section class="panel"><h2>${LANG.desk.title}</h2><p>${LANG.desk.left(withoutPhoto(live()))}.</p><a class="btn main" href="#/fotos">${LANG.desk.choose}</a></section>
     ${syncPanel()}
     <section class="panel"><h2>${T.exportTitle}</h2><p>${T.exportText} ${last ? T.last(fmtDate(last)) : T.never}</p>
       <button class="btn main" data-act="export" ${live().length ? '' : 'disabled'}>${T.export}</button></section>
@@ -313,7 +345,7 @@ async function exportBackup(button) {
   const T = LANG.backup, startedAt = Date.now();
   button.disabled = true; button.textContent = T.working;
   try {
-    const { blob, missing } = await buildBackup([...recipes.values()], getPhoto);
+    const { blob, missing } = await buildBackup([...recipes.values()], readList('menu'), getPhoto);
     const d = new Date(), pad = x => String(x).padStart(2, '0');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -331,7 +363,7 @@ async function importBackup(file) {
   importNote = T.working; buried = []; render();
   try { data = await readBackup(file); } catch (err) { console.error(err); importNote = T.importFailed; render(); return; }
   const m = mergeRecipes(recipes, data.recipes);
-  const ok = await saveAll(m.write, data.photos);
+  const ok = await saveAll(m.write, data.photos) && changeList('menu', data.menu);
   importNote = ok ? `${T.result(m)}.${data.invalid ? ' ' + T.invalid(data.invalid) : ''}` : LANG.saveFailed;
   buried = ok ? m.buried : [];
   if (route.view === 'copia') render();
@@ -358,9 +390,12 @@ function navigate() {
   $('#dialog').close();
   shownHash = location.hash;
   route = parseRoute();
+  if (route.view === '') planner.thisWeek();
   if (route.view !== 'copia') { importNote = ''; buried = []; }
   render();
   scrollTo(0, route.view === '' ? listScroll : 0);
+  if (asking && route.view === 'r' && route.id === asking) planner.askCooked(recipes.get(asking));
+  asking = '';
 }
 function render() {
   const r = recipes.get(route.id), found = r && !r.deleted;
@@ -368,7 +403,12 @@ function render() {
   document.title = found ? `${r.name} · ${LANG.app}` : LANG.app;
   if (route.view === 'copia') app.innerHTML = backupView();
   else if (route.view === 'compra') { app.innerHTML = shoppingView(); drawShopping(); }
-  else if (route.view === 'nova') openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm);
+  else if (route.view === 'menu') app.innerHTML = planner.view();
+  else if (route.view === 'fotos') { app.innerHTML = desk.view(); desk.drawStatus(); }
+  else if (route.view === 'nova') {
+    openForm(app, found ? { ...r, id: newId(), name: LANG.recipe.copyName(r.name), createdAt: 0 } : null, true, saveForm, shared);
+    shared = null;
+  }
   else if (route.view === 'edita' && found) openForm(app, r, false, saveForm);
   else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, Math.min(Math.max(route.step, 1), r.steps.length) - 1);
   else if (route.view === 'r' && found) app.innerHTML = recipeView(r);
@@ -396,6 +436,7 @@ async function saveForm(recipe, photos) {
 
 // ── Events ───────────────────────────────────────────────────────────────────
 const actions = {
+  ...pickerActions, ...desk.actions, ...planner.actions,
   back,
   close: () => $('#dialog').close(),
   type: b => { filters.type = filters.type === b.dataset.k ? '' : b.dataset.k; refresh(); },
@@ -433,6 +474,8 @@ const actions = {
     $('#dialog').close();
     if (changeShopping([...old, ...items])) toast(LANG.shopping.added(items.length), LANG.shopping.see, () => go('#/compra'));
   },
+  'plan-open': () => { const r = recipes.get(route.id); planner.askDay(r, factorOf(r)); },
+  'cooked-open': () => planner.askCooked(recipes.get(route.id)),
   less: () => changeAmount(-1),
   more: () => changeAmount(1),
   favorite: async () => { const r = recipes.get(route.id); if (await saveAll([touch({ ...r, favorite: !r.favorite })])) refresh(); },
@@ -455,6 +498,7 @@ const actions = {
     $(`.nav button:${forward ? 'last' : 'first'}-child`).focus({ preventScroll: true });
   },
   'cook-exit': () => { if (history.state?.inside) history.back(); else replace(`#/r/${route.id}`); },
+  'cook-finish': () => { asking = route.id; actions['cook-exit'](); },
   'cook-ingredients': () => showDialog(`<h2>${LANG.cook.ingredients}</h2>${ingredientList(recipes.get(route.id))}`),
   timer: b => { toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(route.id).name, route.step), Number(b.dataset.secs)); refresh(); },
   'stop-timer': b => { stopTimer(b.dataset.key); if (route.view === 'cuina') render(); },
@@ -493,7 +537,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') $('.nav button:first-child')?.click();
 });
 addEventListener('popstate', navigate);
-addEventListener('beforeunload', e => { if (isDirty()) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (isDirty() || hasPhotosWaiting()) e.preventDefault(); });
 
 // ── Start ────────────────────────────────────────────────────────────────────
 history.scrollRestoration = 'manual';
@@ -501,6 +545,8 @@ try {
   await openDb();
   await cleanPhotos();
   recipes = new Map((await allRecipes()).map(r => [r.id, r]));
+  shared = readShared(location.search);
+  if (location.search) history.replaceState(null, '', location.pathname + (shared ? '#/nova' : location.hash));
   navigate();
   syncSoon();
 } catch (err) {

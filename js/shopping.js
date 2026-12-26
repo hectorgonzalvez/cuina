@@ -1,7 +1,9 @@
 // Shopping list: no DOM and no storage, so it can be tested with Node.
 // An item is one line to buy: { id, text, recipeId, recipe, done, updatedAt }, or { id, deleted, updatedAt }.
 
-import { cleanLine, fmtNumber, fold, isId, newId, readQuantity, scaleIngredient } from './recipe.js';
+import { cleanLine, fmtNumber, isId, newId, readQuantity, scaleIngredient } from './recipe.js';
+import { SECTIONS, sectionOf } from './sections.js';
+import { fold, stem, wordsOf } from './words.js';
 
 const KEEP_DELETED = 90 * 86400000; // long enough for the deletion to reach every device
 
@@ -12,8 +14,10 @@ export function normalizeItem(raw) {
   const text = cleanLine(raw.text);
   return text ? { id: raw.id, text, recipeId: isId(raw.recipeId) ? raw.recipeId : '', recipe: cleanLine(raw.recipe), done: !!raw.done, updatedAt } : null;
 }
-export const cleanItems = (list, now = Date.now()) => (Array.isArray(list) ? list : []).map(normalizeItem)
+// Shared with the menu, which is stored and merged in the same way
+export const cleanList = (list, normalize, now = Date.now()) => (Array.isArray(list) ? list : []).map(normalize)
   .filter(x => x && !(x.deleted && x.updatedAt < now - KEEP_DELETED));
+export const cleanItems = (list, now) => cleanList(list, normalizeItem, now);
 
 // Newest edit of each item wins
 export function mergeItems(local, incoming) {
@@ -48,9 +52,8 @@ const WORD_NUMBER = /^(mitja|mig|media|medio|una?)\s+(?=\p{L})/iu;
 const SIZE = '(?:\\s+(petit(?:a|es|s)?|xicotet(?:a|es|s)?|sop[ea]r(?:a|es|as)|grans?|pequeñas?|grandes?))?';
 const OF = "(?:\\s+del?\\s+|\\s+d['’]\\s*)";
 
-// Ignores accents and plurals: "cebes" and "ceba" give the same key
-const stem = w => w.length < 4 ? w : w.replace(/(?:ques|ca)$/, 'c').replace(/(?:gues|ga)$/, 'g').replace(/(?:ges|ja)$/, 'j').replace(/([aeio])ns$/, '$1').replace(/(?:es|as|a|e|s)$/, '');
-const keyOf = name => fold(name).replace(/’/g, "'").replace(/\s+(?:verge|virgen)(?:\s+extra)?$/, '').split(/[^\p{L}\d]+/u).filter(Boolean).map(stem).join(' ');
+// Ignores accents, plurals and local names: "cebes" and "ceba" give the same key
+const keyOf = name => wordsOf(fold(name).replace(/\s+(?:verge|virgen)(?:\s+extra)?$/, '')).join(' ');
 
 // "2 grans d'all" → { name: 'all', value: 2, measure }. Without a clear amount, value is null.
 export function readItem(text) {
@@ -111,6 +114,6 @@ export function groupItems(items) {
     const main = reads.reduce((a, b) => (b.value || 0) > (a.value || 0) ? b : a), totals = new Map();
     for (const r of reads) if (r.value !== null) totals.set(r.measure, (totals.get(r.measure) || 0) + r.value);
     const name = main.name.charAt(0).toUpperCase() + main.name.slice(1);
-    return { done, items: list, name, total: list.length > 1 ? [...totals].map(([m, v]) => fmtTotal(v, m)).join(' + ') : '' };
-  }).sort((a, b) => a.name.localeCompare(b.name, 'ca'));
+    return { done, items: list, name, section: sectionOf(main.name, main.measure), total: list.length > 1 ? [...totals].map(([m, v]) => fmtTotal(v, m)).join(' + ') : '' };
+  }).sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section) || a.name.localeCompare(b.name, 'ca'));
 }

@@ -1,5 +1,8 @@
 // Pure recipe logic: no DOM and no storage, so it can be tested with Node.
 
+import { fold, matcher, searchable } from './words.js';
+
+export { fold };
 export const TYPES = ['primeres', 'segones', 'postres', 'beures', 'altres'];
 export const PHOTO_KINDS = ['plat', 'ingredients', 'pagina'];
 const QUICK_TAG = 'ràpid';
@@ -8,7 +11,6 @@ const DEFAULT_EMOJI = '🍴';
 
 export const newId = () => crypto.randomUUID();
 export const isId = v => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
-export const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 export const cleanLine = s => String(s || '').replace(/\s+/g, ' ').trim();
 
 // Splits pasted text into lines, dropping bullets and "1." numbering
@@ -159,15 +161,17 @@ export function mergeRecipes(local, incoming) {
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────
-export function queryRecipes(recipes, { q = '', type = '', tag = '', fav = false, sort = 'az' } = {}) {
-  const words = fold(q).split(/\s+/).filter(Boolean);
+// `cooked` says the last day each recipe was cooked, for the order that starts with the most forgotten ones
+export function queryRecipes(recipes, { q = '', type = '', tag = '', fav = false, sort = 'az' } = {}, cooked = new Map()) {
+  const words = q.split(/\s+/).filter(Boolean).map(matcher);
   const scored = [];
   for (const r of recipes) {
     if ((type && r.type !== type) || (fav && !r.favorite) || (tag && !tagsOf(r).includes(tag))) continue;
-    const name = fold(r.name), all = `${name} ${fold(tagsOf(r).join(' '))} ${fold(r.ingredients.join(' '))}`;
-    if (!words.every(w => all.includes(w))) continue;
-    scored.push([words.every(w => name.includes(w)) ? 0 : 1, r]);
+    const name = searchable(r.name), all = searchable([r.name, ...tagsOf(r), ...r.ingredients].join(' '));
+    if (!words.every(matches => matches(all))) continue;
+    scored.push([words.every(matches => matches(name)) ? 0 : 1, r]);
   }
-  const by = sort === 'recent' ? (a, b) => b.updatedAt - a.updatedAt : (a, b) => a.name.localeCompare(b.name, 'ca');
+  const az = (a, b) => a.name.localeCompare(b.name, 'ca'), day = r => cooked.get(r.id) || '9';   // never cooked: at the end
+  const by = sort === 'recent' ? (a, b) => b.updatedAt - a.updatedAt : sort === 'forgotten' ? (a, b) => day(a).localeCompare(day(b)) || az(a, b) : az;
   return scored.sort((a, b) => a[0] - b[0] || by(a[1], b[1])).map(x => x[1]);
 }

@@ -41,7 +41,7 @@ button:disabled{opacity:.4;cursor:default}
 .top{max-width:1400px;margin-inline:auto;padding:20px 16px 14px;display:grid;gap:12px}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .head>div{flex:1 1 150px}
-@media(max-width:480px){.head>div{flex-basis:100%}.head>a{flex:auto}}
+@media(max-width:480px){.head>div{flex-basis:100%}.head>a{flex:auto;padding-inline:8px}}
 .search,.top select,.field input,.field select,.field textarea,.steps-edit textarea,.photos-edit select{width:100%;min-height:48px;padding:10px 14px;border:1.5px solid var(--line);background:#fff}
 .top select{width:auto;flex:1 1 90px;min-width:0;min-height:44px;padding:6px 10px}
 ::placeholder{color:var(--mute);opacity:1}
@@ -96,6 +96,28 @@ button:disabled{opacity:.4;cursor:default}
 .ing small{display:block}
 .from li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1.5px solid var(--line)}
 .from button{flex:none;width:44px;height:48px;font-size:24px;color:var(--blue)}
+
+/* Menu, recipe picker and photos page */
+.pair .btn{flex:1 1 150px}
+.week{justify-content:space-between;text-align:center}
+.days{display:grid;gap:10px}
+.days>li{padding-top:10px;border-top:1.5px solid var(--line)}
+.days .past h2{color:var(--mute)}
+.pick{display:grid;gap:3px;align-content:start}
+.pick button{width:100%;min-height:56px;padding:6px 8px 6px 0;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;text-align:left}
+.pick button.plain{grid-template-columns:1fr;border-bottom:1.5px solid var(--line)}
+.pick .cooked{background:var(--tint)}
+.pick small{display:block}
+.mini{width:44px;height:44px;background-size:100% 100%;overflow:hidden}
+dialog .mini img,dialog .peek img{height:100%;max-height:none}
+dialog .mini img{object-fit:cover}
+.peek{height:130px}
+#pick-list{height:44dvh;overflow-y:auto}
+.diary button{width:100%;min-height:48px;padding:8px 0;text-align:left;border-bottom:1.5px solid var(--line)}
+.diary .notes{display:block}
+.chosen{background:var(--tint)}
+.savebar.one{grid-template-columns:1fr}
+.photos-edit .btn{min-width:0;overflow-wrap:anywhere;line-height:1.2}
 
 /* Cooking */
 .cook{min-height:100dvh;display:flex;flex-direction:column}

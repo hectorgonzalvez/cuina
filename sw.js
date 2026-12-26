@@ -1,10 +1,10 @@
 // Keeps the app working without a connection. Recipes and photos are not here: they live in IndexedDB.
 
-const CACHE = 'cuina-v4';
+const CACHE = 'cuina-v5';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png',
   'fonts/sofia-sans-latin.woff2', 'fonts/sofia-sans-latin-ext.woff2',
-  ...['backup', 'db', 'form', 'lang', 'parse', 'photo', 'recipe', 'shopping', 'sync', 'tile', 'timers', 'ui', 'zip'].map(f => `js/${f}.js`)
+  ...['backup', 'db', 'desk', 'form', 'lang', 'menu', 'parse', 'photo', 'picker', 'planner', 'recipe', 'sections', 'share', 'shopping', 'sync', 'tile', 'timers', 'ui', 'words', 'zip'].map(f => `js/${f}.js`)
 ];
 const WAIT = 3000; // on a slow network the saved copy opens instead
 
@@ -18,11 +18,13 @@ self.addEventListener('fetch', e => {
   e.respondWith(answer(e));
 });
 
-// Newest version from the network, saved copy if there is none
+// Newest version from the network, saved copy if there is none. The search part of the address
+// is left out: it only carries text shared from another app, and that must not leave the phone.
 async function answer(e) {
-  const cache = await caches.open(CACHE), saved = await cache.match(e.request, { ignoreSearch: true });
-  const network = fetch(e.request, { cache: 'no-cache' }).then(async res => {
-    if (res.ok && saved) await cache.put(e.request, res.clone());
+  const url = e.request.url.split(/[?#]/)[0];
+  const cache = await caches.open(CACHE), saved = await cache.match(url);
+  const network = fetch(url, { cache: 'no-cache' }).then(async res => {
+    if (res.ok && saved) await cache.put(url, res.clone());
     return res;
   });
   if (!saved) return network;

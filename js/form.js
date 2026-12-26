@@ -13,13 +13,18 @@ export const isDirty = () => !!draft && dirty;
 export const closeForm = () => { draft = null; };
 
 // recipe: the one to edit, or null for a new one. onSave(recipe, newPhotos) stores it.
-export function openForm(el, recipe, isNew, save) {
+// shared: { title, text, url } sent from another app, to start a new recipe with.
+export function openForm(el, recipe, isNew, save, shared) {
   root = el; onSave = save; pending = new Map(); dirty = false; busy = 0;
   draft = structuredClone(recipe) || {
     id: newId(), name: '', type: 'primeres', prep: null, cook: null, servings: null, ingredients: [], steps: [],
     tags: [], emoji: '', photos: [], notes: '', source: '', favorite: false, rating: 0, createdAt: 0, updatedAt: 0
   };
+  if (shared) { draft.name = cleanLine(shared.title); draft.source = shared.url; dirty = true; }
   draw(isNew, isNew && !recipe);
+  if (!shared) return;
+  $('#f-paste').value = shared.text;
+  if (shared.text) fill(); else toast(T.onlyLink);
 }
 function draw(isNew, canPaste) {
   if (!draft.steps.length) draft.steps.push({ text: '', photo: null });

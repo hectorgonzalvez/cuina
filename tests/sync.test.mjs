@@ -1,6 +1,7 @@
 // Run with: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { newEntry } from '../js/menu.js';
 import { SyncError, isKey, sync } from '../js/sync.js';
 
 // A small GitHub: commits point to trees, trees to blobs
@@ -37,9 +38,9 @@ function fakeGitHub() {
 }
 function fakeDevice(...list) {
   const recipes = new Map(list.map(r => [r.id, r])), photos = new Map();
-  let shopping = [];
+  const lists = { shopping: [], menu: [] };
   return {
-    shopping: () => shopping, saveShopping: l => { shopping = l; },
+    list: name => lists[name], saveList: (name, l) => { lists[name] = l; },
     photos, recipes: () => recipes,
     saveRecipes: async l => l.forEach(r => recipes.set(r.id, r)),
     photoKeys: async () => [...photos.keys()],
@@ -63,18 +64,21 @@ test('recipes and photos reach the other device intact', async () => {
   assert.equal(phone.photos.get('p1').type, 'image/webp');
   assert.ok(pc.recipes().has('c'));
 });
-test('the shopping list travels, with ticks and deletions', async () => {
+test('the shopping list and the menu travel, with ticks and deletions', async () => {
   const g = fakeGitHub(), pc = fakeDevice(recipe('a', 5)), phone = fakeDevice(), now = Date.now();
   const item = (id, updatedAt, more) => ({ id, text: id, recipeId: '', recipe: '', done: false, updatedAt, ...more });
-  pc.saveShopping([item('pa', now), item('ous', now)]);
+  pc.saveList('shopping', [item('pa', now), item('ous', now)]);
   await sync(pc, 'k'); await sync(phone, 'k');
-  phone.saveShopping([item('pa', now + 1, { done: true }), { id: 'ous', deleted: true, updatedAt: now + 1 }]);
-  pc.saveShopping([...pc.shopping(), item('llet', now)]);
+  phone.saveList('shopping', [item('pa', now + 1, { done: true }), { id: 'ous', deleted: true, updatedAt: now + 1 }]);
+  pc.saveList('shopping', [...pc.list('shopping'), item('llet', now)]);
+  pc.saveList('menu', [{ ...newEntry('2026-12-28', { id: 'a', name: 'a' }, 1.5), note: 'menys sal' }]);
   await sync(phone, 'k');
   const seen = await sync(pc, 'k');
   await sync(phone, 'k');
-  assert.deepEqual(pc.shopping().map(x => [x.id, !!x.done, !!x.deleted]), [['pa', true, false], ['ous', false, true], ['llet', false, false]]);
-  assert.deepEqual(phone.shopping(), pc.shopping());
+  assert.deepEqual(pc.list('shopping').map(x => [x.id, !!x.done, !!x.deleted]), [['pa', true, false], ['ous', false, true], ['llet', false, false]]);
+  assert.deepEqual(phone.list('shopping'), pc.list('shopping'));
+  assert.equal(phone.list('menu')[0].note, 'menys sal');
+  assert.deepEqual(phone.list('menu'), pc.list('menu'));
   g.requests = 0;
   assert.equal(await sync(pc, 'k', seen), seen);
   assert.equal(g.requests, 1);

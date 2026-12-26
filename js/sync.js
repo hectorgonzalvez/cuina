@@ -1,14 +1,16 @@
-// Keeps every device equal through a private GitHub repository: receptes.json, compra.json and a fotos folder.
+// Keeps every device equal through a private GitHub repository: receptes.json, compra.json,
+// menu.json and a fotos folder.
 // Each device holds everything. The repository is only the meeting point, and photos are never deleted there.
 
-import { JSON_NAME, photoFromPath, photoPath, readBackup, toJson } from './backup.js';
+import { JSON_NAME, MENU_NAME, listToJson, photoFromPath, photoPath, readBackup, toJson } from './backup.js';
+import { cleanMenu } from './menu.js';
 import { mergeRecipes, photoIds } from './recipe.js';
 import { cleanItems, mergeItems } from './shopping.js';
 
 export const REPO = 'hectorgonzalvez/cuina-dades';
 const API = `https://api.github.com/repos/${REPO}/git/`;
-// Apart from the recipes, so a device with an older version of the app leaves it alone
-const SHOPPING_NAME = 'compra.json';
+// Apart from the recipes, so a device with an older version of the app leaves them alone
+const LISTS = { shopping: ['compra.json', cleanItems], menu: [MENU_NAME, cleanMenu] };
 const BATCH = 30;      // photos per commit, so an interrupted upload keeps most of its progress
 const DOWNLOADS = 4;   // at the same time
 const RETRIES = 5;
@@ -42,18 +44,18 @@ const pause = ms => new Promise(ok => setTimeout(ok, ms));
 const toBase64 = async blob => btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(''));
 const usedPhotos = recipes => [...new Set(recipes.filter(r => !r.deleted).flatMap(photoIds))];
 
-// Changes whenever a recipe or an item does, because an edit always raises its updatedAt
-const stampOf = (...lists) => lists.map(list => `${list.length}:${list.reduce((sum, r) => sum + r.updatedAt, 0)}`).join('/');
+// Changes whenever a recipe or an item of a list does, because an edit always raises its updatedAt
+const stampOf = device => [[...device.recipes().values()], ...Object.keys(LISTS).map(device.list)].map(list => `${list.length}:${list.reduce((sum, r) => sum + r.updatedAt, 0)}`).join('/');
 const byId = list => new Map(list.map(x => [x.id, x]));
 const isNewer = (list, than) => list.some(x => !(than.get(x.id)?.updatedAt >= x.updatedAt));
 
 // `device` gives access to this device: recipes() → Map, saveRecipes, photoKeys, getPhoto, savePhoto,
-// shopping() → array and saveShopping(array), both immediate.
+// list(name) → array and saveList(name, array), both immediate.
 // `seen` is what the last successful sync returned: if nothing has changed since, one request is enough.
 export async function sync(device, key, seen, onPhotos = () => {}) {
   for (let conflicts = 0; conflicts < RETRIES;) {
     const head = (await call(key, 'ref/heads/main')).object.sha;
-    if (seen === `${head} ${stampOf([...device.recipes().values()], device.shopping())}`) return seen;
+    if (seen === `${head} ${stampOf(device)}`) return seen;
 
     const tree = await call(key, `trees/${head}?recursive=1`);
     const files = new Map(tree.tree.filter(f => f.type === 'blob').map(f => [f.path, f.sha]));
@@ -62,11 +64,13 @@ export async function sync(device, key, seen, onPhotos = () => {}) {
       const { recipes } = await readBackup(new Blob([await call(key, `blobs/${files.get(JSON_NAME)}`, { raw: true })]));
       recipes.forEach(r => remote.set(r.id, r));
     }
-    const items = files.has(SHOPPING_NAME)
-      ? cleanItems(JSON.parse(new TextDecoder().decode(await call(key, `blobs/${files.get(SHOPPING_NAME)}`, { raw: true }))).items) : [];
+    const lists = new Map();
+    for (const [name, [path, clean]] of Object.entries(LISTS)) {
+      lists.set(name, files.has(path) ? clean(JSON.parse(new TextDecoder().decode(await call(key, `blobs/${files.get(path)}`, { raw: true }))).items) : []);
+    }
     const { write } = mergeRecipes(device.recipes(), [...remote.values()]);
     if (write.length) await device.saveRecipes(write);
-    if (isNewer(items, byId(device.shopping()))) device.saveShopping(mergeItems(device.shopping(), items));
+    for (const [name, items] of lists) if (isNewer(items, byId(device.list(name)))) device.saveList(name, mergeItems(device.list(name), items));
 
     const local = [...device.recipes().values()], used = usedPhotos(local);
     const there = new Map();   // photo id → where it is in the repository
@@ -78,10 +82,11 @@ export async function sync(device, key, seen, onPhotos = () => {}) {
 
     const upload = used.filter(id => !there.has(id));
     const entries = await uploadPhotos(device, key, upload.slice(0, BATCH), upload.length, onPhotos);
-    const shopping = device.shopping(), file = (path, content) => entries.push({ path, mode: '100644', type: 'blob', content });
-    if (isNewer(local, remote)) file(JSON_NAME, toJson(local));
-    if (isNewer(shopping, byId(items))) file(SHOPPING_NAME, JSON.stringify({ version: 1, items: shopping }, null, 1));
-    const stamp = stampOf(local, shopping);
+    // Taken together with what is sent, so an edit made during the upload is sent by the next sync
+    const stamp = stampOf(device), file = (path, content) => entries.push({ path, mode: '100644', type: 'blob', content });
+    const now = [...device.recipes().values()];
+    if (isNewer(now, remote)) file(JSON_NAME, toJson(now));
+    for (const [name, items] of lists) if (isNewer(device.list(name), byId(items))) file(LISTS[name][0], listToJson(device.list(name)));
     if (!entries.length) {
       if (upload.length > BATCH) throw new SyncError('storage');
       return `${head} ${stamp}`;
