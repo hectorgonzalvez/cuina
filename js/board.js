@@ -55,7 +55,7 @@ export function createBoard({ get, live, store, checked, amounts, go, start, dra
   const clock = t => `<strong data-clock="${t.key}">${timerText(t.key)}</strong>`;
   function what(e) {
     const r = get(e.id);
-    return `<small>${escHtml(r.name)} · ${T.step(e.step + 1, r.steps.length)}</small><span>${escHtml(r.steps[e.step].text || LANG.cook.step(e.step + 1, r.steps.length))}</span>`;
+    return `<span class="name"><b>${escHtml(r.name)}</b><small>${T.step(e.step + 1, r.steps.length)}</small></span><span>${escHtml(r.steps[e.step].text || LANG.cook.step(e.step + 1, r.steps.length))}</span>`;
   }
   function timer(t, e) {
     const { step } = readTimerKey(t.key), from = step === e.step ? '' : T.from(step + 1);
