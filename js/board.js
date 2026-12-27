@@ -13,7 +13,7 @@ const NEXT = 'M9 5l7 7-7 7', DONE = 'M5 13l5 5L19 7';
 export const countText = secs => LANG.cook.count(secs < 60 ? `${secs} s` : fmtMin(secs / 60));
 
 // get(id) → live recipe, live() → recipes, store → localStorage, checked and amounts → the ones of the
-// recipe page, go(hash), start(id) opens a recipe to cook it, draw() shows the page again, ask(recipe) opens the diary
+// recipe page, go(hash), start(id) asks for the quantity and starts a recipe, draw() shows the page again, ask(recipe) opens the diary
 export function createBoard({ get, live, store, checked, amounts, go, start, draw, ask }) {
   let list = [];
 

@@ -32,6 +32,7 @@ let route = { view: '' };
 let buried = [];           // recipes from a backup that are deleted here
 let importNote = '';
 let asking = '';           // recipe just cooked, to ask how it went
+let amountShown = null;    // recipe in the dialog of quantities: { id, starting }
 let shared = null;         // text sent from another app, for a new recipe
 let choosing = new Set();  // ingredient positions to add to the shopping list
 const checked = new Map(); // recipe id → Set of ingredient positions
@@ -89,7 +90,7 @@ const planner = createPlanner({
   buy: items => changeShopping(items),
   open: e => { const r = getLive(e.recipeId); if (!e.cooked) amounts.set(r.id, Math.round((r.servings || 1) * e.factor * 100) / 100); go(`#/r/${r.id}`); }
 });
-const board = createBoard({ live, get: getLive, store, checked, amounts, go: hash => go(hash), start: startCooking, draw: () => refresh(), ask: r => planner.askCooked(r) });
+const board = createBoard({ live, get: getLive, store, checked, amounts, go: hash => go(hash), start: id => showAmount(id, true), draw: () => refresh(), ask: r => planner.askCooked(r) });
 const drawBoard = () => { if (route.view === 'marxa') refresh(); };
 whenTimerEnds(drawBoard);
 
@@ -144,24 +145,33 @@ function ingredientList(r) {
       <span>${escHtml(q.before)}${q.qty ? `<strong>${escHtml(q.qty)}</strong>` : ''}${escHtml(q.after)}${q.check ? ' <em>*</em>' : ''}</span></button></li>`;
   }).join('')}</ul>`;
 }
+function amountAndIngredients(r, title = LANG.recipe.ingredients) {
+  const T = LANG.recipe, n = amountOf(r), factor = factorOf(r), check = r.ingredients.some(t => scaleIngredient(t, factor).check);
+  return `<div class="serv"><h2>${escHtml(title)}</h2><div class="stepper">
+      <button data-act="less" data-id="${r.id}" aria-label="${T.less}" ${n <= (r.servings ? 1 : 0.5) ? 'disabled' : ''}>−</button><output>${r.servings ? T.people(n) : T.times(n)}</output><button data-act="more" data-id="${r.id}" aria-label="${T.more}" ${n >= 100 ? 'disabled' : ''}>+</button></div></div>
+    ${r.servings ? '' : `<small>${T.noServings}</small>`}
+    ${ingredientList(r)}
+    ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}`;
+}
+// While cooking, or before starting a recipe that has been picked from the kitchen
+function showAmount(id, starting) {
+  const r = recipes.get(id);
+  amountShown = { id, starting };
+  showDialog(amountAndIngredients(r, starting ? r.name : undefined), starting ? `<button class="btn main" data-act="cook-start" data-k="${id}">${LANG.recipe.start}</button>` : '');
+}
 const linkify = text => /^https?:\/\/\S+$/.test(text) ? `<a href="${escHtml(text)}" target="_blank" rel="noopener noreferrer">${escHtml(text)}</a>` : escHtml(text);
 
 function recipeView(r) {
-  const T = LANG.recipe, cover = coverOf(r), n = amountOf(r), factor = factorOf(r), going = board.entry(r.id);
+  const T = LANG.recipe, cover = coverOf(r), going = board.entry(r.id);
   const others = r.photos.filter(p => p.id !== cover);
   const meta = [LANG.typeOne[r.type], r.prep && r.cook ? `${T.prep(fmtMin(r.prep))} + ${T.cook(fmtMin(r.cook))}` : fmtMin(totalTime(r)), ...tagsOf(r)];
-  const check = r.ingredients.some(t => scaleIngredient(t, factor).check);
   return `<nav class="bar"><button data-act="back">${LANG.back}</button><span class="push"></span>
       <button data-act="favorite" aria-pressed="${r.favorite}">${r.favorite ? '★' : '☆'} ${T.favorite}</button><a href="#/edita/${r.id}">${T.edit}</a></nav>
     <div class="hero ${cover ? '' : 'tiled'}" style="${cover ? '' : tileStyle(r.name, r.type)}">${cover ? `<button data-act="photo" data-photo-id="${cover}" aria-label="${T.photo}">${photoTag(cover, r.name)}</button>` : ''}</div>
     <div class="frieze" style="${tileStyle('sanefa')}"></div>
     <article class="page recipe"><header><h1>${escHtml(r.name)}</h1><p class="meta">${meta.filter(Boolean).map(escHtml).join(' · ')}</p>
       <div class="stars" role="group" aria-label="${T.rating}">${[1, 2, 3, 4, 5].map(i => `<button data-act="rate" data-k="${i}" aria-pressed="${i <= r.rating}" aria-label="${T.stars(i)}">${i <= r.rating ? '★' : '☆'}</button>`).join('')}</div></header>
-    <section class="col"><div class="serv"><h2>${T.ingredients}</h2><div class="stepper">
-        <button data-act="less" aria-label="${T.less}" ${n <= (r.servings ? 1 : 0.5) ? 'disabled' : ''}>−</button><output>${r.servings ? T.people(n) : T.times(n)}</output><button data-act="more" aria-label="${T.more}" ${n >= 100 ? 'disabled' : ''}>+</button></div></div>
-      ${r.servings ? '' : `<small>${T.noServings}</small>`}
-      ${ingredientList(r)}
-      ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}
+    <section class="col">${amountAndIngredients(r)}
       <div class="row pair">${r.ingredients.some(isBuyable) ? `<button class="btn" data-act="choose-open">${T.buy}</button>` : ''}<button class="btn" data-act="plan-open">${T.plan}</button></div>
       ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/${going ? going.step + 1 : 1}">${going ? LANG.board.resume(going.step + 1, r.steps.length) : T.start}</a>` : ''}</section>
     <section class="col"><h2>${T.steps}</h2><ol class="steps">${r.steps.map(s => `<li><p>${escHtml(s.text)}</p>${s.photo ? `<button class="thumb wide" data-act="photo" data-photo-id="${s.photo}" aria-label="${T.photo}">${photoTag(s.photo)}</button>` : ''}</li>`).join('')}</ol>
@@ -501,8 +511,8 @@ const actions = {
   },
   'plan-open': () => { const r = recipes.get(route.id); planner.askDay(r, factorOf(r)); },
   'cooked-open': () => planner.askCooked(recipes.get(route.id)),
-  less: () => changeAmount(-1),
-  more: () => changeAmount(1),
+  less: b => changeAmount(b, -1),
+  more: b => changeAmount(b, 1),
   favorite: async () => { const r = recipes.get(route.id); if (await saveAll([touch({ ...r, favorite: !r.favorite })])) refresh(); },
   rate: async b => {
     const r = recipes.get(route.id), k = Number(b.dataset.k);
@@ -531,7 +541,8 @@ const actions = {
     board.setAlone(route.id, alone);
     if (alone) actions['cook-board'](); else refresh();
   },
-  'cook-ingredients': () => showDialog(`<h2>${LANG.cook.ingredients}</h2>${ingredientList(recipes.get(route.id))}`),
+  'cook-start': b => startCooking(b.dataset.k),
+  'cook-ingredients': () => showAmount(route.id, false),
   timer: b => {
     const { id, step } = readTimerKey(b.dataset.key);
     toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(id).name, step + 1), Number(b.dataset.secs));
@@ -558,11 +569,15 @@ const actions = {
     buried = []; importNote = `${LANG.backup.result({ added: count })}.`; render();
   }
 };
-function changeAmount(dir) {
-  const r = recipes.get(route.id), step = r.servings ? 1 : 0.5;
+function changeAmount(b, dir) {
+  const r = recipes.get(b.dataset.id), step = r.servings ? 1 : 0.5;
   amounts.set(r.id, Math.max(step, amountOf(r) + dir * step));
   board.save();
-  refresh();
+  const d = $('#dialog'), top = d.scrollTop;
+  if (!d.open) { refresh(); return; }
+  showAmount(amountShown.id, amountShown.starting);
+  d.scrollTop = top;
+  $(`[data-act="${b.dataset.act}"]`, d).focus({ preventScroll: true });
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
