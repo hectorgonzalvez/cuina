@@ -146,8 +146,29 @@ export const LANG = {
     next: 'Pas següent',
     finish: 'Acaba',
     exit: 'Ix',
+    leave: 'Deixa-la',
+    left: name => `Has deixat de cuinar «${name}».`,
     ingredients: 'Ingredients',
     count: t => `Compta ${t}`
+  },
+
+  board: {
+    title: 'La cuina ara',
+    open: c => `La cuina ara: ${n(c, 'recepta', 'receptes')}`,
+    resume: (i, total) => `Continua: pas ${i} de ${total}`,
+    now: 'Ara et toca',
+    waiting: 'Es fan soles',
+    alone: 'Es fa sola',
+    hands: 'Ja em toca',
+    step: (i, total) => `${i} de ${total}`,
+    from: i => `del pas ${i}`,
+    ended: from => `Temps acabat${from && ` ${from}`} · Para`,
+    next: name => `Pas següent: ${name}`,
+    finish: name => `Acaba: ${name}`,
+    finished: name => `Has acabat «${name}».`,
+    empty: 'No tens cap recepta en marxa.',
+    add: 'Comença una altra recepta',
+    pick: 'Quina recepta comences?'
   },
 
   timer: {

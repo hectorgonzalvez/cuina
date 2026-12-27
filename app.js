@@ -1,6 +1,8 @@
 // Views and navigation. The page shown depends on the address: #/r/ID, #/cuina/ID/STEP...
 
 import { buildBackup, readBackup } from './js/backup.js';
+import { COOKING_KEY, countText, createBoard } from './js/board.js';
+import { readTimerKey, timerKey } from './js/cooking.js';
 import { allRecipes, cleanPhotos, getPhoto, openDb, photoKeys, save } from './js/db.js';
 import { createDesk, hasPhotosWaiting, withoutPhoto } from './js/desk.js';
 import { closeForm, isDirty, openForm } from './js/form.js';
@@ -14,7 +16,7 @@ import { SECTIONS } from './js/sections.js';
 import { readShared } from './js/share.js';
 import { cleanItems, deleteItem, editItem, groupItems, isBuyable, mergeItems, newItem, scaledText } from './js/shopping.js';
 import { TYPE_COLOR, tileStyle } from './js/tile.js';
-import { stopTimer, timerText, toggleTimer } from './js/timers.js';
+import { allTimers, coverTimers, loadTimers, stopTimer, timerText, toggleTimer, whenTimerEnds } from './js/timers.js';
 import { $, escHtml, loadPhotos, photoTag, showDialog, toast } from './js/ui.js';
 
 const LAST_BACKUP = 'cuina-last-backup';
@@ -76,6 +78,7 @@ function changeList(name, changed) {
   return true;
 }
 addEventListener('storage', e => { if (Object.values(LISTS).some(([key]) => key === e.key)) showNews(); });
+addEventListener('storage', e => { if (e.key === COOKING_KEY) { board.load(); drawBoard(); } });
 
 const getLive = id => { const r = recipes.get(id); return r && !r.deleted ? r : null; };
 const menu = () => readList('menu').filter(e => !e.deleted);
@@ -86,10 +89,13 @@ const planner = createPlanner({
   buy: items => changeShopping(items),
   open: e => { const r = getLive(e.recipeId); if (!e.cooked) amounts.set(r.id, Math.round((r.servings || 1) * e.factor * 100) / 100); go(`#/r/${r.id}`); }
 });
+const board = createBoard({ live, get: getLive, store, checked, amounts, go: hash => go(hash), draw: () => refresh(), ask: r => planner.askCooked(r) });
+const drawBoard = () => { if (route.view === 'marxa') refresh(); };
+whenTimerEnds(drawBoard);
 
 // ── List ─────────────────────────────────────────────────────────────────────
 function listView() {
-  const all = live(), T = LANG.list;
+  const all = live(), T = LANG.list, cooking = board.ids().length;
   if (!all.length) return `<div class="page narrow welcome"><div class="frieze" style="${tileStyle('sanefa')}"></div>
     <h1>${LANG.app}</h1><h2>${T.emptyTitle}</h2><p>${T.emptyText}</p>
     <a class="btn main" href="#/copia">${T.import}</a><a class="btn" href="#/nova">${T.add}</a></div>`;
@@ -98,6 +104,7 @@ function listView() {
   if (!tags.has(filters.tag)) filters.tag = '';
   return `<header class="top"><div class="head"><div><h1>${LANG.app}</h1><small id="count"></small></div>
       <a class="btn small" href="#/menu">${T.menu}</a><a class="btn small" href="#/compra">${T.shopping(toBuy())}</a><a class="btn small" href="#/copia">${T.data}</a><a class="btn small main" href="#/nova" aria-label="${T.add}">${T.addShort}</a></div>
+    ${cooking ? `<a class="btn main" href="#/marxa">${LANG.board.open(cooking)}</a>` : ''}
     ${reminder(all)}
     <input class="search" id="q" type="search" value="${escHtml(filters.q)}" placeholder="${T.search}" aria-label="${T.search}" autocomplete="off">
     <div class="types">${TYPES.map(k => `<button data-act="type" data-k="${k}" aria-pressed="${filters.type === k}" style="--c:${TYPE_COLOR[k]}">${LANG.types[k]}</button>`).join('')}</div>
@@ -140,7 +147,7 @@ function ingredientList(r) {
 const linkify = text => /^https?:\/\/\S+$/.test(text) ? `<a href="${escHtml(text)}" target="_blank" rel="noopener noreferrer">${escHtml(text)}</a>` : escHtml(text);
 
 function recipeView(r) {
-  const T = LANG.recipe, cover = coverOf(r), n = amountOf(r), factor = factorOf(r);
+  const T = LANG.recipe, cover = coverOf(r), n = amountOf(r), factor = factorOf(r), going = board.entry(r.id);
   const others = r.photos.filter(p => p.id !== cover);
   const meta = [LANG.typeOne[r.type], r.prep && r.cook ? `${T.prep(fmtMin(r.prep))} + ${T.cook(fmtMin(r.cook))}` : fmtMin(totalTime(r)), ...tagsOf(r)];
   const check = r.ingredients.some(t => scaleIngredient(t, factor).check);
@@ -156,7 +163,7 @@ function recipeView(r) {
       ${ingredientList(r)}
       ${factor === 1 ? '' : `<small>${check ? T.check + ' ' : ''}${T.scaled}</small>`}
       <div class="row pair">${r.ingredients.some(isBuyable) ? `<button class="btn" data-act="choose-open">${T.buy}</button>` : ''}<button class="btn" data-act="plan-open">${T.plan}</button></div>
-      ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/1">${T.start}</a>` : ''}</section>
+      ${r.steps.length ? `<a class="btn main big" href="#/cuina/${r.id}/${going ? going.step + 1 : 1}">${going ? LANG.board.resume(going.step + 1, r.steps.length) : T.start}</a>` : ''}</section>
     <section class="col"><h2>${T.steps}</h2><ol class="steps">${r.steps.map(s => `<li><p>${escHtml(s.text)}</p>${s.photo ? `<button class="thumb wide" data-act="photo" data-photo-id="${s.photo}" aria-label="${T.photo}">${photoTag(s.photo)}</button>` : ''}</li>`).join('')}</ol>
       ${others.length ? `<div class="gallery">${others.map(p => `<button class="thumb" data-act="photo" data-photo-id="${p.id}" aria-label="${T.photo}">${photoTag(p.id, LANG.photoKinds[p.kind])}</button>`).join('')}</div>` : ''}
       ${r.notes ? `<h2>${T.notes}</h2><p class="notes">${escHtml(r.notes)}</p>` : ''}
@@ -222,27 +229,28 @@ document.addEventListener('submit', e => {
 
 // ── Cooking ──────────────────────────────────────────────────────────────────
 function cookView(r, i) {
-  const T = LANG.cook, s = r.steps[i], total = r.steps.length, len = s.text.length;
+  const T = LANG.cook, s = r.steps[i], total = r.steps.length, len = s.text.length, alone = board.entry(r.id)?.alone;
   const size = len < 75 ? 38 : len < 150 ? 31 : 26;
-  return `<div class="cook"><nav class="bar"><button data-act="cook-exit">${T.exit}</button><span class="push"></span><button data-act="cook-ingredients">${T.ingredients}</button></nav>
+  return `<div class="cook"><nav class="bar">${board.ids().length > 1 ? `<button data-act="cook-board">‹ ${LANG.board.title}</button>` : `<button data-act="cook-exit">${T.exit}</button>`}<span class="push"></span><button data-act="cook-leave">${T.leave}</button><button data-act="cook-ingredients">${T.ingredients}</button></nav>
     <div class="prog" aria-hidden="true">${r.steps.map((x, k) => `<i class="${k === i ? 'now' : ''}" style="${k < i ? tileStyle(r.name, r.type) : ''}"></i>`).join('')}</div>
     <div class="say"><small>${T.step(i + 1, total)}</small>${s.photo ? `<div class="step-photo">${photoTag(s.photo)}</div>` : ''}<p style="--fs:${size}px">${escHtml(s.text)}</p>
       <div class="row">${findDurations(s.text).map(secs => {
-        const key = `${r.id}/${i}/${secs}`, text = timerText(key);
-        return `<button class="timer" data-act="timer" data-key="${key}" data-secs="${secs}">${text ? `<span data-clock="${key}">${text}</span>` : T.count(secs < 60 ? `${secs} s` : fmtMin(secs / 60))}</button>`;
-      }).join('')}</div></div>
+        const key = timerKey(r.id, i, secs), text = timerText(key);
+        return `<button class="timer" data-act="timer" data-key="${key}" data-secs="${secs}">${text ? `<span data-clock="${key}">${text}</span>` : countText(secs)}</button>`;
+      }).join('')}<button class="btn" data-act="cook-alone">${alone ? LANG.board.hands : LANG.board.alone}</button></div></div>
     <div class="nav"><button data-act="cook-go" data-k="${i}" ${i ? '' : 'disabled'}>${LANG.back}</button><button data-act="${i < total - 1 ? 'cook-go' : 'cook-finish'}" data-k="${i + 2}">${i < total - 1 ? T.next : T.finish}</button></div></div>`;
 }
 let wakeLock;
+const inKitchen = () => ['cuina', 'marxa'].includes(route.view);
 async function keepAwake(on) {
   if (!on) { wakeLock?.release(); wakeLock = null; return; }
   if (wakeLock && !wakeLock.released) return;
   try {
     const lock = await navigator.wakeLock?.request('screen');
-    if (route.view === 'cuina') wakeLock = lock; else lock?.release();
+    if (inKitchen()) wakeLock = lock; else lock?.release();
   } catch { /* low battery: the phone decides */ }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && route.view === 'cuina') keepAwake(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && inKitchen()) keepAwake(true); });
 
 // ── Sync ─────────────────────────────────────────────────────────────────────
 const SYNC_EVERY = 30000, SYNC_RETRY = 300000;
@@ -385,24 +393,33 @@ function navigate() {
   }
   if (route.view === '' && shownHash !== null) listScroll = scrollY;
   // Marks pages reached from inside the app, so "back" never leaves it
-  if (shownHash !== null && !history.state) history.replaceState({ inside: true }, '');
+  if (shownHash !== null && !history.state) history.replaceState({ inside: true, board: route.view === 'marxa' }, '');
   closeForm();
   $('#dialog').close();
   shownHash = location.hash;
   route = parseRoute();
   if (route.view === '') planner.thisWeek();
+  followSteps();
   if (route.view !== 'copia') { importNote = ''; buried = []; }
   render();
   scrollTo(0, route.view === '' ? listScroll : 0);
-  if (asking && route.view === 'r' && route.id === asking) planner.askCooked(recipes.get(asking));
+  if (asking && (route.view === 'marxa' || route.view === 'r' && route.id === asking)) planner.askCooked(recipes.get(asking));
   asking = '';
 }
+// The step on screen is the one to come back to
+function followSteps() {
+  const r = route.view === 'cuina' && getLive(route.id);
+  if (r && r.steps.length) board.follow(r.id, stepOf(r));
+}
+const stepOf = r => Math.min(Math.max(route.step, 1), r.steps.length) - 1;
 function render() {
   const r = recipes.get(route.id), found = r && !r.deleted;
-  keepAwake(route.view === 'cuina');
+  keepAwake(inKitchen());
+  coverTimers(route.view === 'marxa' ? board.ids() : []);
   document.title = found ? `${r.name} · ${LANG.app}` : LANG.app;
   if (route.view === 'copia') app.innerHTML = backupView();
   else if (route.view === 'compra') { app.innerHTML = shoppingView(); drawShopping(); }
+  else if (route.view === 'marxa') app.innerHTML = board.view();
   else if (route.view === 'menu') app.innerHTML = planner.view();
   else if (route.view === 'fotos') { app.innerHTML = desk.view(); desk.drawStatus(); }
   else if (route.view === 'nova') {
@@ -410,7 +427,7 @@ function render() {
     shared = null;
   }
   else if (route.view === 'edita' && found) openForm(app, r, false, saveForm, live());
-  else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, Math.min(Math.max(route.step, 1), r.steps.length) - 1);
+  else if (route.view === 'cuina' && found && r.steps.length) app.innerHTML = cookView(r, stepOf(r));
   else if (route.view === 'r' && found) app.innerHTML = recipeView(r);
   else {
     if (route.view) { toast(LANG.notFound); history.replaceState(null, '', '#/'); shownHash = location.hash; route = parseRoute(); }
@@ -436,7 +453,7 @@ async function saveForm(recipe, photos) {
 
 // ── Events ───────────────────────────────────────────────────────────────────
 const actions = {
-  ...pickerActions, ...desk.actions, ...planner.actions,
+  ...pickerActions, ...desk.actions, ...planner.actions, ...board.actions,
   back,
   close: () => $('#dialog').close(),
   type: b => { filters.type = filters.type === b.dataset.k ? '' : b.dataset.k; refresh(); },
@@ -446,6 +463,7 @@ const actions = {
     const { id, k } = b.dataset, set = checked.get(id) || new Set(), i = Number(k), on = !set.has(i);
     if (on) set.add(i); else set.delete(i);
     checked.set(id, set);
+    board.save();
     b.setAttribute('aria-pressed', on);
     $('i', b).outerHTML = `<i style="${on ? tileStyle(recipes.get(id).ingredients[i]) : ''}"></i>`;
   },
@@ -494,14 +512,31 @@ const actions = {
   'cook-go': b => {
     const forward = Number(b.dataset.k) > route.step;
     history.replaceState(history.state, '', `#/cuina/${route.id}/${b.dataset.k}`);
-    shownHash = location.hash; route = parseRoute(); render(); scrollTo(0, 0);
+    shownHash = location.hash; route = parseRoute(); followSteps(); render(); scrollTo(0, 0);
     $(`.nav button:${forward ? 'last' : 'first'}-child`).focus({ preventScroll: true });
   },
   'cook-exit': () => { if (history.state?.inside) history.back(); else replace(`#/r/${route.id}`); },
-  'cook-finish': () => { asking = route.id; actions['cook-exit'](); },
+  'cook-board': () => { if (history.state?.board) history.back(); else replace('#/marxa'); },
+  'cook-finish': () => { asking = route.id; board.end(route.id, LANG.board.finished); actions['cook-exit'](); },
+  'cook-leave': () => { board.end(route.id, LANG.cook.left, true); actions['cook-exit'](); },
+  'cook-alone': () => {
+    const alone = !board.entry(route.id).alone;
+    board.setAlone(route.id, alone);
+    if (alone) actions['cook-board'](); else refresh();
+  },
   'cook-ingredients': () => showDialog(`<h2>${LANG.cook.ingredients}</h2>${ingredientList(recipes.get(route.id))}`),
-  timer: b => { toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(route.id).name, route.step), Number(b.dataset.secs)); refresh(); },
-  'stop-timer': b => { stopTimer(b.dataset.key); if (route.view === 'cuina') render(); },
+  timer: b => {
+    const { id, step } = readTimerKey(b.dataset.key);
+    toggleTimer(b.dataset.key, LANG.timer.label(recipes.get(id).name, step + 1), Number(b.dataset.secs));
+    refresh();
+  },
+  'stop-timer': b => {
+    const { key } = b.dataset, t = allTimers().find(x => x.key === key);
+    // What was waiting for this timer needs hands now
+    if (t && t.end <= Date.now()) board.setAlone(readTimerKey(key).id, false);
+    stopTimer(key);
+    if (inKitchen()) refresh();
+  },
   sync: () => runSync(),
   disconnect: () => {
     [SYNC_KEY, SYNC_SEEN, SYNC_AT].forEach(store.remove);
@@ -519,6 +554,7 @@ const actions = {
 function changeAmount(dir) {
   const r = recipes.get(route.id), step = r.servings ? 1 : 0.5;
   amounts.set(r.id, Math.max(step, amountOf(r) + dir * step));
+  board.save();
   refresh();
 }
 document.addEventListener('click', e => {
@@ -545,6 +581,8 @@ try {
   await openDb();
   await cleanPhotos();
   recipes = new Map((await allRecipes()).map(r => [r.id, r]));
+  board.load();
+  loadTimers();
   shared = readShared(location.search);
   if (location.search) history.replaceState(null, '', location.pathname + (shared ? '#/nova' : location.hash));
   navigate();

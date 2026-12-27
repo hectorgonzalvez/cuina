@@ -135,6 +135,30 @@ dialog .mini img{object-fit:cover}
 .nav button{min-height:60px;font-weight:700;font-size:18px;border:1.5px solid var(--blue);color:var(--blue)}
 .nav button+button{background:var(--blue);color:#fff}
 
+/* Recipes in progress */
+.board{max-width:680px;margin-inline:auto;padding:8px 0 32px}
+.board>h1,.board>h2,.board>p{padding:0 20px}
+.board h2{padding:14px 20px 0;font-size:17px;color:var(--blue)}
+.board>p{padding-block:20px}
+.board li{display:flex;align-items:center;gap:16px;padding:10px 20px}
+.board li>div{flex:1;min-width:0}
+.board .row{gap:0 20px}
+.what{display:block;width:100%;min-height:44px;text-align:left}
+.what small,.what span{display:block}
+.what span{margin-top:3px;font-size:21px;font-weight:500;line-height:1.3}
+.link{min-height:44px;color:var(--blue);font-weight:600}
+.count{min-height:44px;display:inline-flex;align-items:center;gap:8px;color:var(--mute);font-size:15px}
+.count strong{color:var(--ink);font-size:20px}
+.board [data-clock]{font-variant-numeric:tabular-nums}
+.ended{min-height:44px;margin-block:6px;padding:0 14px;background:#F3C968;font-weight:700}
+.next{flex:none;width:52px;height:52px;display:grid;place-items:center;background:#EDF2FB;color:var(--blue)}
+.next svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4}
+.waiting{margin:12px 0;padding-bottom:8px;background:#EDF2FB}
+.waiting h2{color:var(--mute)}
+.waiting .what span{margin:0;font-size:17px;font-weight:400}
+.left{flex:none;min-width:72px;font-size:24px}
+.board>.btn{margin:12px 20px 0}
+
 /* Form and backup */
 .field,fieldset{display:grid;gap:6px;align-content:end}
 .field label,legend{font-weight:700;padding:0}
