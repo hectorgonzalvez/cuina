@@ -13,8 +13,8 @@ const NEXT = 'M9 5l7 7-7 7', DONE = 'M5 13l5 5L19 7';
 export const countText = secs => LANG.cook.count(secs < 60 ? `${secs} s` : fmtMin(secs / 60));
 
 // get(id) → live recipe, live() → recipes, store → localStorage, checked and amounts → the ones of the
-// recipe page, go(hash), draw() shows the page again, ask(recipe) opens the diary
-export function createBoard({ get, live, store, checked, amounts, go, draw, ask }) {
+// recipe page, go(hash), start(id) opens a recipe to cook it, draw() shows the page again, ask(recipe) opens the diary
+export function createBoard({ get, live, store, checked, amounts, go, start, draw, ask }) {
   let list = [];
 
   function load() {
@@ -92,7 +92,7 @@ export function createBoard({ get, live, store, checked, amounts, go, draw, ask 
         ask(r);
       },
       alone: b => { setAlone(b.dataset.k, !entry(b.dataset.k).alone); draw(); },
-      'board-add': () => pickRecipe({ title: T.pick, recipes: live().filter(r => r.steps.length && !entry(r.id)), onPick: r => go(`#/cuina/${r.id}/1`) })
+      'board-add': () => pickRecipe({ title: T.pick, recipes: live().filter(r => r.steps.length && !entry(r.id)), onPick: r => start(r.id) })
     }
   };
 }

@@ -89,7 +89,7 @@ const planner = createPlanner({
   buy: items => changeShopping(items),
   open: e => { const r = getLive(e.recipeId); if (!e.cooked) amounts.set(r.id, Math.round((r.servings || 1) * e.factor * 100) / 100); go(`#/r/${r.id}`); }
 });
-const board = createBoard({ live, get: getLive, store, checked, amounts, go: hash => go(hash), draw: () => refresh(), ask: r => planner.askCooked(r) });
+const board = createBoard({ live, get: getLive, store, checked, amounts, go: hash => go(hash), start: startCooking, draw: () => refresh(), ask: r => planner.askCooked(r) });
 const drawBoard = () => { if (route.view === 'marxa') refresh(); };
 whenTimerEnds(drawBoard);
 
@@ -231,7 +231,7 @@ document.addEventListener('submit', e => {
 function cookView(r, i) {
   const T = LANG.cook, s = r.steps[i], total = r.steps.length, len = s.text.length, alone = board.entry(r.id)?.alone;
   const size = len < 75 ? 38 : len < 150 ? 31 : 26;
-  return `<div class="cook"><nav class="bar">${board.ids().length > 1 ? `<button data-act="cook-board">‹ ${LANG.board.title}</button>` : `<button data-act="cook-exit">${T.exit}</button>`}<span class="push"></span><button data-act="cook-leave">${T.leave}</button><button data-act="cook-ingredients">${T.ingredients}</button></nav>
+  return `<div class="cook"><nav class="bar">${board.ids().length > 1 ? `<button data-act="cook-board">‹ ${LANG.board.title}</button>` : `<button data-act="cook-exit">${T.exit}</button><button data-act="board-add" aria-label="${LANG.board.add}">${LANG.board.addShort}</button>`}<span class="push"></span><button data-act="cook-leave">${T.leave}</button><button data-act="cook-ingredients">${T.ingredients}</button></nav>
     <div class="prog" aria-hidden="true">${r.steps.map((x, k) => `<i class="${k === i ? 'now' : ''}" style="${k < i ? tileStyle(r.name, r.type) : ''}"></i>`).join('')}</div>
     <div class="say"><small>${T.step(i + 1, total)}</small>${s.photo ? `<div class="step-photo">${photoTag(s.photo)}</div>` : ''}<p style="--fs:${size}px">${escHtml(s.text)}</p>
       <div class="row">${findDurations(s.text).map(secs => {
@@ -239,6 +239,13 @@ function cookView(r, i) {
         return `<button class="timer" data-act="timer" data-key="${key}" data-secs="${secs}">${text ? `<span data-clock="${key}">${text}</span>` : countText(secs)}</button>`;
       }).join('')}<button class="btn" data-act="cook-alone">${alone ? LANG.board.hands : LANG.board.alone}</button></div></div>
     <div class="nav"><button data-act="cook-go" data-k="${i}" ${i ? '' : 'disabled'}>${LANG.back}</button><button data-act="${i < total - 1 ? 'cook-go' : 'cook-finish'}" data-k="${i + 2}">${i < total - 1 ? T.next : T.finish}</button></div></div>`;
+}
+// From another recipe it takes its place in the history: going back to an old step would lose the current one
+function startCooking(id) {
+  const hash = `#/cuina/${id}/1`;
+  if (route.view !== 'cuina') { go(hash); return; }
+  history.replaceState(history.state, '', hash);
+  navigate();
 }
 let wakeLock;
 const inKitchen = () => ['cuina', 'marxa'].includes(route.view);

@@ -168,6 +168,7 @@ export const LANG = {
     finished: name => `Has acabat «${name}».`,
     empty: 'No tens cap recepta en marxa.',
     add: 'Comença una altra recepta',
+    addShort: '+ Recepta',
     pick: 'Quina recepta comences?'
   },
 
